@@ -6,27 +6,29 @@
 
 ## Done
 - Updated `SPEC.md` for PWA pivot + explicit Section 10 (dropped/changed web limitations).
-- Scaffolded Stage 1 PWA (`CoupleMusic`):
-  - `src/connection/sdpCodec.ts` — copy-paste Base64URL SDP+ICE encoder/decoder (zero server setup for Stage 1).
-  - `src/connection/peerClient.ts` — WebRTC DataChannel (`sync`) with `stun:stun.l.google.com:19302` and 4s ICE gathering timeout.
-  - `src/sync/syncEngine.ts` — pure TS NTP-style ping/pong clock offset, `seq` conflict resolution (higher `seq` wins, `'A'` tie-breaker), scheduled start (`+600ms`), drift controller (`<40ms` noop, `40..500ms` rate nudge `0.98/1.02`, `>500ms` seek), manual BT delay offset.
-  - `src/library/audioStore.ts` — IndexedDB persistence (`couple-music-db`) + Web Crypto SHA-256 hash.
-  - `src/App.tsx` — dark one-hand Stage 1 UI, Media Session API (`play`/`pause`/`seekto`), live telemetry (`RTT`, `offset`, `drift`, `rate`, `seq`, `visibility`, event log for screen-lock check).
-  - `public/manifest.webmanifest`, `public/sw.js`, `public/icon.svg` — installable PWA shell.
-  - Unit tests: `src/connection/sdpCodec.test.ts`, `src/sync/syncEngine.test.ts`.
+- Installed Node.js LTS `26.15.1` (`npm` `11.21.3`; use `npm.cmd` in PowerShell due to script execution policy).
+- Verified Stage 1 PWA build & tests:
+  - `npm.cmd install`: 88 packages, 0 vulnerabilities.
+  - `npm.cmd test`: 2 test files, 6/6 tests passed (`sdpCodec.test.ts`, `syncEngine.test.ts`).
+  - `npm.cmd run build`: `tsc --noEmit && vite build` passed (`dist/` built in 207ms, 73 kB gzip).
+- Stage 1 contents: `sdpCodec.ts`, `peerClient.ts` (STUN DataChannel), `syncEngine.ts`, `audioStore.ts` (IndexedDB + Web Crypto SHA-256), `App.tsx` (Media Session API + live lock-screen telemetry), `manifest.webmanifest`, `sw.js`, `icon.svg`.
 
-## Blockers / Not Yet Verified
-- **Node.js / npm is NOT installed** on this PC (`winget` is available). So `npm install`, `npm run build`, and `npm test` have **NOT** been run yet.
-- WebRTC + Media Session + screen-locked timer throttling on Android Chrome (OnePlus 13R & Moto Edge 70) must be tested on real devices over **HTTPS** (or `localhost` via adb port forward; Android Chrome requires HTTPS for PWA install & reliable Media Session/Service Worker).
+## Must Test on Real Phones (not yet verified)
+- Deploy `dist/` to **HTTPS** (required by Android Chrome for `crypto.subtle`, clipboard, Service Worker, PWA install; plain LAN HTTP will block SHA-256 & clipboard).
+- Test on **OnePlus 13R** & **Motorola Edge 70** in Android Chrome:
+  1. Wi-Fi + Wi-Fi, Wi-Fi + mobile data, both mobile data (check if STUN connects or TURN is needed).
+  2. Pick exact same MP3/M4A/FLAC (matching SHA-256 prefix).
+  3. Play, pause, seek, simultaneous button press.
+  4. Lock screen for 2+ min while music plays — check if sync/audio keep going, lock-screen Play/Pause syncs both phones, and watch `timeupdate gap` / `visibility` logs after unlocking.
+  5. Test Bluetooth delay slider with earbuds connected.
 
 ## Next
-- Install Node.js LTS (e.g. `winget install OpenJS.NodeJS.LTS`), run `npm install`, `npm test`, `npm run build`, fix any errors.
-- Host `dist/` on a free HTTPS host (e.g. Cloudflare Pages / GitHub Pages) or serve locally via HTTPS/tunnel, then run Stage 1 2-phone sync + screen-locked test.
-- Stop and wait for Stage 1 results before Stage 2.
+- Wait for Stage 1 real-phone results (esp. screen-locked behavior & mobile-data STUN success) before Stage 2 (short architecture & plan).
 
-## Library Versions (checked via web; not yet installed/locked)
+## Library Versions (installed & locked)
+- Node.js: `26.15.1` / npm: `11.21.3`
 - `react` / `react-dom`: `^19.3.1`
-- `vite`: `^8.4.5`
-- `@vitejs/plugin-react`: `^5.0.0` (verify exact compatible version on `npm install`)
+- `vite`: `8.4.5`
+- `vitest`: `5.1.2`
 - `typescript`: `^5.8.0`
-- `vitest`: `^5.1.2`
+- `@vitejs/plugin-react`: `^5.0.0`
