@@ -175,6 +175,8 @@ export function App() {
 
   const [tracks, setTracks] = useState<TrackMeta[]>([]);
   const [playlist, setPlaylist] = useState<PlaylistState>(emptyPlaylist());
+  const currentHashRef = useRef<string | null>(null);
+  const bufferingTimerRef = useRef<number | null>(null);
   const [currentHash, setCurrentHash] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
@@ -317,6 +319,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     audioUrlRef.current = url;
     audioRef.current.src = url;
+    currentHashRef.current = hash;
     setCurrentHash(hash);
     const meta = tracksRef.current.find((t) => t.hash === hash) ?? null;
     updateMediaSession(meta, adultLocalRef.current && adultPartnerRef.current);
@@ -347,9 +350,13 @@ export function App() {
     const audio = audioRef.current;
     if (!audio) return;
     clearScheduledStart();
+    if (bufferingTimerRef.current !== null) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
     syncStateRef.current = state;
 
-    if (state.trackHash && state.trackHash !== currentHash) {
+    if (state.trackHash && state.trackHash !== currentHashRef.current) {
       const loaded = await loadAudioBlobForTrack(state.trackHash);
       if (!loaded) {
         pendingPlayHashRef.current = state.trackHash;
@@ -364,20 +371,22 @@ export function App() {
     }
 
     applyingRemoteRef.current = true;
-    const finishFlag = () => window.setTimeout(() => { applyingRemoteRef.current = false; }, 180);
+    const finishFlag = () => window.setTimeout(() => { applyingRemoteRef.current = false; }, 350);
 
     if (state.action === 'pause') {
       audio.playbackRate = 1;
       setRate(1);
       audio.pause();
-      if (Number.isFinite(state.positionSec)) audio.currentTime = Math.max(0, state.positionSec);
+      if (Number.isFinite(state.positionSec) && audio.readyState >= 1) {
+        audio.currentTime = Math.max(0, state.positionSec);
+      }
       setIsPlaying(false);
       finishFlag();
       return;
     }
 
     if (state.action === 'seek') {
-      audio.currentTime = Math.max(0, state.positionSec);
+      if (audio.readyState >= 1) audio.currentTime = Math.max(0, state.positionSec);
       finishFlag();
       return;
     }
@@ -387,12 +396,25 @@ export function App() {
       const targetSec = computeExpectedPositionSec(state, sharedNow(), manualDelayRef.current);
       audio.playbackRate = 1;
       setRate(1);
-      audio.currentTime = targetSec;
-      audio
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setBannerErr('Tap Play once so Chrome allows audio playback.'))
-        .finally(finishFlag);
+      const runPlay = () => {
+        if (syncStateRef.current?.seq !== state.seq || syncStateRef.current.action !== 'play') {
+          finishFlag();
+          return;
+        }
+        if (Math.abs(audio.currentTime - targetSec) > 0.2) {
+          audio.currentTime = targetSec;
+        }
+        audio
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setBannerErr('Tap Play once so Chrome allows audio playback.'))
+          .finally(finishFlag);
+      };
+      if (audio.readyState >= 1) {
+        runPlay();
+      } else {
+        audio.addEventListener('loadedmetadata', runPlay, { once: true });
+      }
     };
 
     if (waitMs > 15) {
@@ -404,7 +426,7 @@ export function App() {
 
   const broadcastAction = (action: SyncAction, posSec?: number, trackHashOverride?: string) => {
     const audio = audioRef.current;
-    const hash = trackHashOverride ?? currentHash ?? '';
+    const hash = trackHashOverride ?? currentHashRef.current ?? '';
     const nextSeq = (syncStateRef.current?.seq ?? 0) + 1;
     const wasPlaying = syncStateRef.current?.action === 'play';
     const effectiveAction: SyncAction = action === 'seek' && wasPlaying ? 'play' : action;
@@ -535,9 +557,19 @@ export function App() {
         return;
       case 'buffering':
         if (msg.buffering && syncStateRef.current?.action === 'play') {
+          applyingRemoteRef.current = true;
           audioRef.current?.pause();
           setIsPlaying(false);
           setStatus('Paused — partner buffering');
+          window.setTimeout(() => { applyingRemoteRef.current = false; }, 300);
+        } else if (!msg.buffering && syncStateRef.current?.action === 'play' && audioRef.current?.paused) {
+          applyingRemoteRef.current = true;
+          void audioRef.current.play().then(() => {
+            setIsPlaying(true);
+            setStatus('Connected');
+          }).finally(() => {
+            window.setTimeout(() => { applyingRemoteRef.current = false; }, 300);
+          });
         }
         return;
       case 'playlist':
@@ -1221,10 +1253,24 @@ export function App() {
           setCurrentSec(e.currentTarget.currentTime);
           checkDrift();
         }}
-        onWaiting={() => {
-          if (connected && syncStateRef.current?.action === 'play') {
-            sendJson({ type: 'buffering', buffering: true });
+        onPlaying={() => {
+          if (bufferingTimerRef.current !== null) {
+            window.clearTimeout(bufferingTimerRef.current);
+            bufferingTimerRef.current = null;
           }
+          if (connected && status === 'Paused — partner buffering') {
+            sendJson({ type: 'buffering', buffering: false });
+          }
+        }}
+        onWaiting={() => {
+          if (!connected || syncStateRef.current?.action !== 'play' || applyingRemoteRef.current) return;
+          if (bufferingTimerRef.current !== null) return;
+          bufferingTimerRef.current = window.setTimeout(() => {
+            bufferingTimerRef.current = null;
+            if (audioRef.current && audioRef.current.readyState < 3 && syncStateRef.current?.action === 'play') {
+              sendJson({ type: 'buffering', buffering: true });
+            }
+          }, 1500);
         }}
         onEnded={() => stepPlaylist('next')}
         onPlay={() => {
@@ -1235,7 +1281,12 @@ export function App() {
         }}
         onPause={() => {
           setIsPlaying(false);
-          if (!applyingRemoteRef.current && connected && syncStateRef.current?.action === 'play') {
+          if (
+            !applyingRemoteRef.current &&
+            scheduleTimerRef.current === null &&
+            connected &&
+            syncStateRef.current?.action === 'play'
+          ) {
             broadcastAction('pause');
           }
         }}
