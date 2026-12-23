@@ -27,32 +27,69 @@ export function peerIdForRoom(code: string): string {
   return `${ID_PREFIX}${normalizeRoomCode(code)}-A`;
 }
 
+export interface IceDiagnostics {
+  serverCount: number;
+  hasTurn: boolean;
+  host: number;
+  srflx: number;
+  relay: number;
+  lastError: string;
+}
+
 export interface RoomTransportCallbacks {
   onStatus: (status: string) => void;
   onChannelState: (state: RTCDataChannelState | 'closed') => void;
   onMessage: (raw: string) => void;
   onBinary: (buf: ArrayBuffer) => void;
   onError: (msg: string) => void;
+  onDiagnostics?: (diag: IceDiagnostics) => void;
 }
 
-async function buildIceConfig(turnEndpoint: string): Promise<RTCConfiguration> {
+async function buildIceConfig(
+  turnEndpoint: string,
+  forceRelay: boolean
+): Promise<{ config: RTCConfiguration; hasTurn: boolean; count: number }> {
   // PeerJS default TURN hosts (eu-0/us-0.turn.peerjs.com) are NXDOMAIN, so use live STUN + user TURN endpoint.
   const iceServers = await fetchIceServers(turnEndpoint);
-  return { iceServers };
+  const hasTurn = iceServers.some((s) => {
+    const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+    return urls.some((u) => /^turns?:/i.test(u));
+  });
+  return {
+    config: {
+      iceServers,
+      iceTransportPolicy: forceRelay && hasTurn ? 'relay' : 'all'
+    },
+    hasTurn,
+    count: iceServers.length
+  };
 }
 
 export class PeerJsTransport {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private turnEndpoint = '';
+  private forceRelay = false;
   private localFp: string | null = null;
   private remoteFp: string | null = null;
   private connectTimer: number | null = null;
+  private diag: IceDiagnostics = {
+    serverCount: 0,
+    hasTurn: false,
+    host: 0,
+    srflx: 0,
+    relay: 0,
+    lastError: ''
+  };
 
   constructor(private readonly callbacks: RoomTransportCallbacks) {}
 
   setTurnEndpoint(url: string): void {
     this.turnEndpoint = url.trim();
+  }
+
+  setForceRelay(force: boolean): void {
+    this.forceRelay = force;
   }
 
   getLocalFingerprint(): string | null {
@@ -69,7 +106,9 @@ export class PeerJsTransport {
 
   async createRoom(code: string): Promise<void> {
     this.close();
-    const rtcConfig = await buildIceConfig(this.turnEndpoint);
+    const { config: rtcConfig, hasTurn, count } = await buildIceConfig(this.turnEndpoint, this.forceRelay);
+    this.diag = { serverCount: count, hasTurn, host: 0, srflx: 0, relay: 0, lastError: '' };
+    this.callbacks.onDiagnostics?.({ ...this.diag });
     const id = peerIdForRoom(code);
     this.callbacks.onStatus('Opening room server…');
 
@@ -138,7 +177,9 @@ export class PeerJsTransport {
     this.close();
     const clean = normalizeRoomCode(code);
     if (clean.length < 4) throw new Error('Enter a valid room code.');
-    const rtcConfig = await buildIceConfig(this.turnEndpoint);
+    const { config: rtcConfig, hasTurn, count } = await buildIceConfig(this.turnEndpoint, this.forceRelay);
+    this.diag = { serverCount: count, hasTurn, host: 0, srflx: 0, relay: 0, lastError: '' };
+    this.callbacks.onDiagnostics?.({ ...this.diag });
     this.callbacks.onStatus(`Contacting signaling for ${clean}…`);
 
     await new Promise<void>((resolve, reject) => {
@@ -248,10 +289,28 @@ export class PeerJsTransport {
       if (this.conn === conn && !conn.open) {
         const ice = conn.peerConnection?.iceConnectionState ?? 'unknown';
         this.callbacks.onError(
-          `Connection timed out (ICE: ${ice}). Distant mobile networks need a live TURN relay — add your free no-card Metered TURN URL in Settings (see docs/SETUP.md).`
+          `Connection timed out (ICE: ${ice}, TURN: ${this.diag.hasTurn ? 'yes' : 'no'}, relay cands: ${this.diag.relay}). ${this.diag.lastError || 'Try Force Relay below or check network.'}`
         );
       }
     }, CONNECT_TIMEOUT_MS);
+
+    const attachPcDiag = () => {
+      const pc = conn.peerConnection;
+      if (!pc) return;
+      pc.addEventListener('icecandidate', (ev) => {
+        const cand = ev.candidate?.candidate ?? '';
+        if (cand.includes(' typ host')) this.diag.host += 1;
+        else if (cand.includes(' typ srflx')) this.diag.srflx += 1;
+        else if (cand.includes(' typ relay')) this.diag.relay += 1;
+        this.callbacks.onDiagnostics?.({ ...this.diag });
+      });
+      pc.addEventListener('icecandidateerror', (ev) => {
+        this.diag.lastError = `ICE err ${ev.errorCode}: ${ev.errorText || ev.url}`;
+        this.callbacks.onDiagnostics?.({ ...this.diag });
+      });
+    };
+    attachPcDiag();
+    window.setTimeout(attachPcDiag, 150);
 
     conn.on('iceStateChanged', (state) => {
       this.callbacks.onStatus(`Connecting (ICE: ${state})…`);

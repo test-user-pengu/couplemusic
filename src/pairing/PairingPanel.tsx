@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { PeerRole } from '../connection/peerClient';
-import { normalizeRoomCode } from '../connection/peerJsTransport';
+import type { IceDiagnostics } from '../connection/peerJsTransport';
 
+import { normalizeRoomCode } from '../connection/peerJsTransport';
 interface PairingPanelProps {
   role: PeerRole;
   status: string;
@@ -17,6 +18,9 @@ interface PairingPanelProps {
   dtlsLocal: string | null;
   dtlsRemote: string | null;
   paired: boolean;
+  iceDiag: IceDiagnostics | null;
+  forceRelay: boolean;
+  onToggleForceRelay: (v: boolean) => void;
   onCreateSimpleRoom: () => void;
   onJoinSimpleRoom: (code: string) => void;
   onCreateFirebaseRoom: () => void;
@@ -116,7 +120,22 @@ export function PairingPanel(props: PairingPanelProps) {
           </div>
           <p className="mono">
             Signaling: {props.firebaseEnabled ? 'Your Firebase Spark project' : 'Zero-setup P2P room (PeerJS)'}
+            {props.iceDiag && (
+              <>
+                <br />
+                ICE: {props.iceDiag.serverCount} servers (TURN: {props.iceDiag.hasTurn ? 'YES' : 'NO'}) · host={props.iceDiag.host} srflx={props.iceDiag.srflx} relay={props.iceDiag.relay}
+                {props.iceDiag.lastError ? ` · ${props.iceDiag.lastError}` : ''}
+              </>
+            )}
           </p>
+          <div className="toggle-row" style={{ marginTop: 6 }}>
+            <span className="muted">Force TURN relay (fixes stubborn NATs)</span>
+            <input
+              type="checkbox"
+              checked={props.forceRelay}
+              onChange={(e) => props.onToggleForceRelay(e.target.checked)}
+            />
+          </div>
         </div>
       </section>
 

@@ -3,7 +3,8 @@ import { PeerClient, type PeerRole } from './connection/peerClient';
 import {
   generateShortRoomCode,
   normalizeRoomCode,
-  PeerJsTransport
+  PeerJsTransport,
+  type IceDiagnostics
 } from './connection/peerJsTransport';
 import { parseP2PMessage, type P2PMessage, type TrackSummary } from './connection/protocol';
 import { FunView, type DecryptedMemory, type DecryptedSecret, type ViewSticker } from './components/FunView';
@@ -169,6 +170,8 @@ export function App() {
   const [paired, setPaired] = useState(false);
   const [dtlsLocal, setDtlsLocal] = useState<string | null>(null);
   const [dtlsRemote, setDtlsRemote] = useState<string | null>(null);
+  const [iceDiag, setIceDiag] = useState<IceDiagnostics | null>(null);
+  const [forceRelay, setForceRelay] = useState(false);
 
   const [tracks, setTracks] = useState<TrackMeta[]>([]);
   const [playlist, setPlaylist] = useState<PlaylistState>(emptyPlaylist());
@@ -875,7 +878,8 @@ export function App() {
       onBinary: (buf) => {
         void transferRef.current?.handleChunk(buf);
       },
-      onError: (msg) => setBannerErr(msg)
+      onError: (msg) => setBannerErr(msg),
+      onDiagnostics: (diag) => setIceDiag(diag)
     });
     peerJsRef.current = peerJs;
 
@@ -1405,6 +1409,12 @@ export function App() {
           dtlsLocal={dtlsLocal}
           dtlsRemote={dtlsRemote}
           paired={paired}
+          iceDiag={iceDiag}
+          forceRelay={forceRelay}
+          onToggleForceRelay={(v) => {
+            setForceRelay(v);
+            peerJsRef.current?.setForceRelay(v);
+          }}
           onCreateSimpleRoom={() => void createSimpleRoom()}
           onJoinSimpleRoom={(code) => void joinSimpleRoom(code)}
           onCreateFirebaseRoom={() => void createFirebaseRoom()}
