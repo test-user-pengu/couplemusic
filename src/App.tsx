@@ -88,12 +88,14 @@ interface StoredPrefs {
   pinSalt?: string;
 }
 
+const ENV_TURN_URL = (import.meta.env.VITE_TURN_URL as string | undefined) ?? '';
+
 const DEFAULT_PREFS: StoredPrefs = {
   dateNight: false,
   calmMode: false,
   manualDelayMs: 0,
   firebaseConfig: getEnvFirebaseConfig() ?? { apiKey: '', authDomain: '', projectId: '', appId: '' },
-  turnEndpoint: '',
+  turnEndpoint: ENV_TURN_URL,
   giphyKey: getEnvGiphyKey()
 };
 
@@ -938,10 +940,13 @@ export function App() {
         const merged = {
           ...DEFAULT_PREFS,
           ...savedPrefs,
+          turnEndpoint: savedPrefs.turnEndpoint || DEFAULT_PREFS.turnEndpoint,
           firebaseConfig: savedPrefs.firebaseConfig ?? DEFAULT_PREFS.firebaseConfig
         };
         setPrefs(merged);
         prefsRef.current = merged;
+        peerRef.current?.setTurnEndpoint(merged.turnEndpoint);
+        peerJsRef.current?.setTurnEndpoint(merged.turnEndpoint);
         if (merged.pinHash && merged.pinSalt) setPinLocked(true);
       }
 

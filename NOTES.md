@@ -9,7 +9,7 @@
 - **Pairing & Connection:**
   - **Default zero-setup pairing (`peerJsTransport.ts`):** tap **Create Room & Link** → 6-char code + QR + one-tap **Share Link** (`?join=CODE`). Partner taps link, scans QR with phone camera, or enters code → connects P2P via PeerJS (`0.peerjs.com` signaling only; 3rd device rejected; E2E ECDH + safety code still verified).
   - Optional Firebase Spark signaling (`firebaseSignaling.ts` + `firestore.rules`) & manual SDP copy-paste tucked under Advanced.
-  - STUN default (`stun.l.google.com:19302`) + optional short-lived TURN credential endpoint (`docs/SETUP.md`).
+  - **STUN/TURN:** live STUN + Metered global TURN (`global.relay.metered.ca:80/443`, `turns:443?transport=tcp`) configured via `VITE_TURN_URL` in gitignored `.env.local` (free 500 MB/month, no card). Verified HTTP `200` returning valid `iceServers` array.
   - Auto-reconnect on `online` / ICE disconnect (via Firebase when configured).
 - **Security (`src/security/crypto.ts`):**
   - Non-extractable ECDH P-256 identity keypair & local AES-GCM-256 key in IndexedDB.
