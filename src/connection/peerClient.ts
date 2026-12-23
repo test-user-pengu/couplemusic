@@ -35,19 +35,48 @@ export function parseIceServersPayload(data: unknown): RTCIceServer[] {
   return [];
 }
 
-export async function fetchIceServers(turnEndpoint?: string): Promise<RTCIceServer[]> {
+const ENV_DEFAULT_TURN_URL = ((import.meta.env.VITE_TURN_URL as string | undefined) ?? '').trim();
+
+export interface IceFetchResult {
+  iceServers: RTCIceServer[];
+  hasTurn: boolean;
+  error: string;
+}
+
+export async function fetchIceServersDetailed(turnEndpoint?: string): Promise<IceFetchResult> {
   const servers: RTCIceServer[] = [...DEFAULT_STUN];
-  if (!turnEndpoint?.trim()) return servers;
-  try {
-    const res = await fetch(turnEndpoint.trim(), { method: 'GET' });
-    if (!res.ok) return servers;
-    const data: unknown = await res.json();
-    const extra = parseIceServersPayload(data);
-    if (extra.length > 0) return [...servers, ...extra];
-  } catch {
-    // Fallback to STUN only.
+  const candidates = Array.from(
+    new Set([turnEndpoint?.trim() ?? '', ENV_DEFAULT_TURN_URL].filter(Boolean))
+  );
+  let lastError = '';
+
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+      if (!res.ok) {
+        lastError = `TURN HTTP ${res.status}`;
+        continue;
+      }
+      const data: unknown = await res.json();
+      const extra = parseIceServersPayload(data);
+      const hasTurn = extra.some((s) => {
+        const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+        return urls.some((u) => /^turns?:/i.test(u));
+      });
+      if (extra.length > 0 && hasTurn) {
+        return { iceServers: [...servers, ...extra], hasTurn: true, error: '' };
+      }
+      lastError = 'TURN JSON had no turn: URLs';
+    } catch (e) {
+      lastError = `TURN fetch failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
-  return servers;
+  return { iceServers: servers, hasTurn: false, error: lastError };
+}
+
+export async function fetchIceServers(turnEndpoint?: string): Promise<RTCIceServer[]> {
+  const res = await fetchIceServersDetailed(turnEndpoint);
+  return res.iceServers;
 }
 
 export class PeerClient {

@@ -1,6 +1,6 @@
 import { Peer, type DataConnection } from 'peerjs';
 import { extractSdpFingerprint } from '../security/crypto';
-import { fetchIceServers } from './peerClient';
+import { fetchIceServersDetailed } from './peerClient';
 
 const ID_PREFIX = 'couplemusic-v1-';
 const BUFFER_LOW_THRESHOLD = 256 * 1024;
@@ -48,20 +48,16 @@ export interface RoomTransportCallbacks {
 async function buildIceConfig(
   turnEndpoint: string,
   forceRelay: boolean
-): Promise<{ config: RTCConfiguration; hasTurn: boolean; count: number }> {
-  // PeerJS default TURN hosts (eu-0/us-0.turn.peerjs.com) are NXDOMAIN, so use live STUN + user TURN endpoint.
-  const iceServers = await fetchIceServers(turnEndpoint);
-  const hasTurn = iceServers.some((s) => {
-    const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
-    return urls.some((u) => /^turns?:/i.test(u));
-  });
+): Promise<{ config: RTCConfiguration; hasTurn: boolean; count: number; error: string }> {
+  const { iceServers, hasTurn, error } = await fetchIceServersDetailed(turnEndpoint);
   return {
     config: {
       iceServers,
       iceTransportPolicy: forceRelay && hasTurn ? 'relay' : 'all'
     },
     hasTurn,
-    count: iceServers.length
+    count: iceServers.length,
+    error
   };
 }
 
@@ -106,8 +102,8 @@ export class PeerJsTransport {
 
   async createRoom(code: string): Promise<void> {
     this.close();
-    const { config: rtcConfig, hasTurn, count } = await buildIceConfig(this.turnEndpoint, this.forceRelay);
-    this.diag = { serverCount: count, hasTurn, host: 0, srflx: 0, relay: 0, lastError: '' };
+    const { config: rtcConfig, hasTurn, count, error } = await buildIceConfig(this.turnEndpoint, this.forceRelay);
+    this.diag = { serverCount: count, hasTurn, host: 0, srflx: 0, relay: 0, lastError: error };
     this.callbacks.onDiagnostics?.({ ...this.diag });
     const id = peerIdForRoom(code);
     this.callbacks.onStatus('Opening room server…');
@@ -177,8 +173,8 @@ export class PeerJsTransport {
     this.close();
     const clean = normalizeRoomCode(code);
     if (clean.length < 4) throw new Error('Enter a valid room code.');
-    const { config: rtcConfig, hasTurn, count } = await buildIceConfig(this.turnEndpoint, this.forceRelay);
-    this.diag = { serverCount: count, hasTurn, host: 0, srflx: 0, relay: 0, lastError: '' };
+    const { config: rtcConfig, hasTurn, count, error } = await buildIceConfig(this.turnEndpoint, this.forceRelay);
+    this.diag = { serverCount: count, hasTurn, host: 0, srflx: 0, relay: 0, lastError: error };
     this.callbacks.onDiagnostics?.({ ...this.diag });
     this.callbacks.onStatus(`Contacting signaling for ${clean}…`);
 
