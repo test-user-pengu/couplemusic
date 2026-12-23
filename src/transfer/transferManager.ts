@@ -1,5 +1,9 @@
 import type { P2PMessage } from '../connection/protocol';
-import type { PeerClient } from '../connection/peerClient';
+
+export interface BinaryTransport {
+  isOpen(): boolean;
+  sendBinaryWithBackpressure(data: ArrayBuffer): Promise<boolean>;
+}
 import {
   checkStorageAvailable,
   idbDelete,
@@ -56,7 +60,7 @@ export class TransferManager {
   private sending = new Set<string>();
 
   constructor(
-    private readonly getPeer: () => PeerClient | null,
+    private readonly getPeer: () => BinaryTransport | null,
     private readonly sendJson: (msg: P2PMessage) => void,
     private readonly onProgress: (p: TransferProgress | null) => void,
     private readonly onComplete: (hash: string, blob: Blob, mime: string) => void,

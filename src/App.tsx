@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PeerClient, type PeerRole } from './connection/peerClient';
+import {
+  generateShortRoomCode,
+  normalizeRoomCode,
+  PeerJsTransport
+} from './connection/peerJsTransport';
 import { parseP2PMessage, type P2PMessage, type TrackSummary } from './connection/protocol';
 import { FunView, type DecryptedMemory, type DecryptedSecret, type ViewSticker } from './components/FunView';
 import { LibraryView } from './components/LibraryView';
@@ -116,6 +121,8 @@ function randomId(): string {
 export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const peerRef = useRef<PeerClient | null>(null);
+  const peerJsRef = useRef<PeerJsTransport | null>(null);
+  const activeModeRef = useRef<'peerjs' | 'raw'>('peerjs');
   const signalingRef = useRef<FirebaseSignaling | null>(null);
   const transferRef = useRef<TransferManager | null>(null);
   const identityRef = useRef<SafetyIdentity | null>(null);
@@ -210,6 +217,7 @@ export function App() {
     manualDelayRef.current = prefs.manualDelayMs;
     prefsRef.current = prefs;
     peerRef.current?.setTurnEndpoint(prefs.turnEndpoint);
+    peerJsRef.current?.setTurnEndpoint(prefs.turnEndpoint);
   }, [prefs]);
 
   useEffect(() => {
@@ -218,7 +226,12 @@ export function App() {
     updateMediaSession(currentTrack, adultLocalOn && adultPartnerOn);
   }, [adultLocalOn, adultPartnerOn, currentTrack]);
 
-  const sendJson = (msg: P2PMessage) => peerRef.current?.send(JSON.stringify(msg)) ?? false;
+  const activeTransport = () =>
+    activeModeRef.current === 'peerjs' ? peerJsRef.current : peerRef.current;
+
+  const isTransportOpen = () => Boolean(activeTransport()?.isOpen());
+
+  const sendJson = (msg: P2PMessage) => activeTransport()?.send(JSON.stringify(msg)) ?? false;
   const sharedNow = () => Date.now() + (roleRef.current === 'B' ? offsetMsRef.current : 0);
 
   const activeEncKey = () => sharedAesRef.current ?? localAesRef.current;
@@ -335,7 +348,7 @@ export function App() {
       const loaded = await loadAudioBlobForTrack(state.trackHash);
       if (!loaded) {
         pendingPlayHashRef.current = state.trackHash;
-        if (peerRef.current?.isOpen()) {
+        if (isTransportOpen()) {
           setStatus('Downloading song from partner…');
           void transferRef.current?.requestTrack(state.trackHash);
         } else {
@@ -445,7 +458,7 @@ export function App() {
     }
     const ok = await loadAudioBlobForTrack(hash);
     if (!ok) {
-      if (peerRef.current?.isOpen()) {
+      if (isTransportOpen()) {
         pendingPlayHashRef.current = hash;
         setStatus('Requesting song from partner…');
         void transferRef.current?.requestTrack(hash);
@@ -480,8 +493,8 @@ export function App() {
     const code = await computeSafetyCode(identity.publicKeyJwk, peerJwk);
     setSafetyCode(code);
     setPaired(true);
-    setDtlsLocal(peerRef.current?.getLocalFingerprint() ?? null);
-    setDtlsRemote(remoteDtls ?? peerRef.current?.getRemoteFingerprint() ?? null);
+    setDtlsLocal(activeTransport()?.getLocalFingerprint() ?? null);
+    setDtlsRemote(remoteDtls ?? activeTransport()?.getRemoteFingerprint() ?? null);
     await idbPut('kv', 'peerPubKeyJwk', peerJwk);
   };
 
@@ -678,6 +691,7 @@ export function App() {
     await idbDelete('kv', 'peerPubKeyJwk');
     await idbDelete('kv', 'roomCode');
     peerRef.current?.close();
+    peerJsRef.current?.close();
   };
 
   const scheduleAutoReconnect = () => {
@@ -702,12 +716,51 @@ export function App() {
     return sig;
   };
 
+  const createSimpleRoom = async () => {
+    try {
+      setBannerErr('');
+      peerRef.current?.close();
+      activeModeRef.current = 'peerjs';
+      roleRef.current = 'A';
+      setRole('A');
+      offsetMsRef.current = 0;
+      setOffsetMs(0);
+      const code = generateShortRoomCode();
+      roomCodeRef.current = code;
+      setRoomCode(code);
+      await idbPut('kv', 'roomCode', code);
+      await peerJsRef.current?.createRoom(code);
+    } catch (e) {
+      setBannerErr(String(e));
+    }
+  };
+
+  const joinSimpleRoom = async (code: string) => {
+    try {
+      const clean = normalizeRoomCode(code);
+      setBannerErr('');
+      peerRef.current?.close();
+      activeModeRef.current = 'peerjs';
+      roleRef.current = 'B';
+      setRole('B');
+      samplesRef.current = [];
+      roomCodeRef.current = clean;
+      setRoomCode(clean);
+      await idbPut('kv', 'roomCode', clean);
+      await peerJsRef.current?.joinRoom(clean);
+    } catch (e) {
+      setBannerErr(String(e));
+    }
+  };
+
   const createFirebaseRoom = async () => {
     const sig = initFirebase(prefsRef.current.firebaseConfig);
     const id = identityRef.current;
     if (!sig || !id) return;
     try {
       setBannerErr('');
+      peerJsRef.current?.close();
+      activeModeRef.current = 'raw';
       roleRef.current = 'A';
       setRole('A');
       const code = generateRoomCode();
@@ -745,6 +798,8 @@ export function App() {
     if (!sig || !id) return;
     try {
       setBannerErr('');
+      peerJsRef.current?.close();
+      activeModeRef.current = 'raw';
       roleRef.current = 'B';
       setRole('B');
       roomCodeRef.current = code;
@@ -770,35 +825,67 @@ export function App() {
 
   // Boot once
   useEffect(() => {
+    const onChannelOpen = (localFp: string | null, remoteFp: string | null) => {
+      setBannerErr('');
+      setDtlsLocal(localFp);
+      setDtlsRemote(remoteFp);
+      if (identityRef.current) {
+        sendJson({
+          type: 'hello',
+          pubKeyJwk: identityRef.current.publicKeyJwk,
+          dtlsFingerprint: localFp
+        });
+      }
+      sendCatalog();
+      sendJson({ type: 'playlist', playlist: playlistRef.current });
+      if (roleRef.current === 'B') sendPing();
+      if (activeModeRef.current === 'raw' && roomCodeRef.current && signalingRef.current) {
+        void signalingRef.current.deleteSignals(roomCodeRef.current).catch(() => undefined);
+      }
+    };
+
+    const onChannelClosed = () => {
+      if (syncStateRef.current?.action === 'play') {
+        audioRef.current?.pause();
+        setIsPlaying(false);
+        setAdultLocalOn(false);
+        setAdultPartnerOn(false);
+        setStatus('Disconnected — playback paused');
+        scheduleAutoReconnect();
+      }
+    };
+
+    const peerJs = new PeerJsTransport({
+      onStatus: (s) => setStatus(s),
+      onChannelState: (st) => {
+        if (activeModeRef.current !== 'peerjs') return;
+        setChannelState(st);
+        if (st === 'open') {
+          onChannelOpen(peerJs.getLocalFingerprint(), peerJs.getRemoteFingerprint());
+        } else if (st === 'closed') {
+          onChannelClosed();
+        }
+      },
+      onMessage: (raw) => {
+        const msg = parseP2PMessage(raw);
+        if (msg) void handleIncomingMessage(msg);
+      },
+      onBinary: (buf) => {
+        void transferRef.current?.handleChunk(buf);
+      },
+      onError: (msg) => setBannerErr(msg)
+    });
+    peerJsRef.current = peerJs;
+
     const client = new PeerClient({
       onStatus: (s) => setStatus(s),
       onChannelState: (st) => {
+        if (activeModeRef.current !== 'raw') return;
         setChannelState(st);
         if (st === 'open') {
-          setBannerErr('');
-          setDtlsLocal(client.getLocalFingerprint());
-          setDtlsRemote(client.getRemoteFingerprint());
-          if (identityRef.current) {
-            sendJson({
-              type: 'hello',
-              pubKeyJwk: identityRef.current.publicKeyJwk,
-              dtlsFingerprint: client.getLocalFingerprint()
-            });
-          }
-          sendCatalog();
-          sendJson({ type: 'playlist', playlist: playlistRef.current });
-          if (roleRef.current === 'B') sendPing();
-          // Delete signaling data after connecting (§2).
-          if (roomCodeRef.current && signalingRef.current) {
-            void signalingRef.current.deleteSignals(roomCodeRef.current).catch(() => undefined);
-          }
-        } else if (st === 'closed' && syncStateRef.current?.action === 'play') {
-          audioRef.current?.pause();
-          setIsPlaying(false);
-          setAdultLocalOn(false);
-          setAdultPartnerOn(false);
-          setStatus('Disconnected — playback paused');
-          scheduleAutoReconnect();
+          onChannelOpen(client.getLocalFingerprint(), client.getRemoteFingerprint());
+        } else if (st === 'closed') {
+          onChannelClosed();
         }
       },
       onTokenReady: (token) => setLocalToken(token),
@@ -814,7 +901,7 @@ export function App() {
     peerRef.current = client;
 
     transferRef.current = new TransferManager(
-      () => peerRef.current,
+      () => activeTransport(),
       sendJson,
       (p) => setTransfer(p),
       (hash, _blob, _mime) => {
@@ -894,6 +981,22 @@ export function App() {
 
       await refreshTracks();
       await refreshPrivateItems();
+
+      // Auto-join when opening a shared invite link (?join=XXXXXX)
+      const params = new URLSearchParams(window.location.search);
+      const joinParam = params.get('join');
+      if (joinParam) {
+        const clean = normalizeRoomCode(joinParam);
+        window.history.replaceState({}, '', window.location.pathname);
+        if (clean.length >= 4) {
+          setTab('pair');
+          if (isValidFirebaseConfig(prefsRef.current.firebaseConfig)) {
+            void joinFirebaseRoom(clean);
+          } else {
+            void joinSimpleRoom(clean);
+          }
+        }
+      }
     })();
 
     const onOnline = () => {
@@ -908,7 +1011,7 @@ export function App() {
     window.addEventListener('offline', onOffline);
 
     const interval = window.setInterval(() => {
-      if (roleRef.current === 'B' && peerRef.current?.isOpen()) sendPing();
+      if (roleRef.current === 'B' && isTransportOpen()) sendPing();
       checkDrift();
     }, PING_INTERVAL_MS);
 
@@ -922,6 +1025,7 @@ export function App() {
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
       stickerUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       client.close();
+      peerJs.close();
     };
   }, []);
 
@@ -1288,6 +1392,7 @@ export function App() {
           channelState={channelState}
           firebaseEnabled={firebaseEnabled}
           roomCode={roomCode}
+          shareUrl={roomCode ? `${window.location.origin}/?join=${roomCode}` : ''}
           localToken={localToken}
           safetyCode={safetyCode}
           safetyConfirmed={safetyConfirmed}
@@ -1295,9 +1400,13 @@ export function App() {
           dtlsLocal={dtlsLocal}
           dtlsRemote={dtlsRemote}
           paired={paired}
+          onCreateSimpleRoom={() => void createSimpleRoom()}
+          onJoinSimpleRoom={(code) => void joinSimpleRoom(code)}
           onCreateFirebaseRoom={() => void createFirebaseRoom()}
           onJoinFirebaseRoom={(code) => void joinFirebaseRoom(code)}
           onCreateManualOffer={() => {
+            peerJsRef.current?.close();
+            activeModeRef.current = 'raw';
             roleRef.current = 'A';
             setRole('A');
             offsetMsRef.current = 0;
@@ -1305,6 +1414,8 @@ export function App() {
             void peerRef.current?.createOffer(false).catch((e) => setBannerErr(String(e)));
           }}
           onAcceptManualOffer={(token) => {
+            peerJsRef.current?.close();
+            activeModeRef.current = 'raw';
             roleRef.current = 'B';
             setRole('B');
             samplesRef.current = [];
@@ -1318,8 +1429,19 @@ export function App() {
             sendJson({ type: 'safety-confirm', ok: true });
           }}
           onUnpair={() => void performLocalUnpair(true)}
-          onCopy={(text) => {
-            void navigator.clipboard.writeText(text).then(() => setStatus('Copied'));
+          onCopy={(text, label = 'Copied') => {
+            void navigator.clipboard.writeText(text).then(() => setStatus(label));
+          }}
+          onShareLink={(url, code) => {
+            if (navigator.share) {
+              void navigator.share({
+                title: 'CoupleMusic',
+                text: `Join my CoupleMusic room (code: ${code})`,
+                url
+              }).catch(() => undefined);
+            } else {
+              void navigator.clipboard.writeText(url).then(() => setStatus('Link copied'));
+            }
           }}
           onPaste={() => navigator.clipboard.readText().catch(() => '')}
         />

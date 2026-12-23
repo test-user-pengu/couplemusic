@@ -7,8 +7,8 @@
 ## Done (Full App Built)
 - **Packages:** `src/pairing`, `src/connection`, `src/library`, `src/transfer`, `src/sync`, `src/fun`, `src/security`, `src/components`.
 - **Pairing & Connection:**
-  - Optional Firebase Spark signaling (`firebaseSignaling.ts` + `firestore.rules`, anonymous auth, 10-min expiring room, QR code via `qrcode`, rejects 3rd device, deletes signaling docs after connect, unpair deletes room).
-  - Zero-server fallback: copy-paste Offer/Answer codes always work.
+  - **Default zero-setup pairing (`peerJsTransport.ts`):** tap **Create Room & Link** → 6-char code + QR + one-tap **Share Link** (`?join=CODE`). Partner taps link, scans QR with phone camera, or enters code → connects P2P via PeerJS (`0.peerjs.com` signaling only; 3rd device rejected; E2E ECDH + safety code still verified).
+  - Optional Firebase Spark signaling (`firebaseSignaling.ts` + `firestore.rules`) & manual SDP copy-paste tucked under Advanced.
   - STUN default (`stun.l.google.com:19302`) + optional short-lived TURN credential endpoint (`docs/SETUP.md`).
   - Auto-reconnect on `online` / ICE disconnect (via Firebase when configured).
 - **Security (`src/security/crypto.ts`):**

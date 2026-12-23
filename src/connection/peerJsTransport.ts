@@ -1,0 +1,229 @@
+import { Peer, type DataConnection } from 'peerjs';
+import { extractSdpFingerprint } from '../security/crypto';
+import { fetchIceServers } from './peerClient';
+
+const ID_PREFIX = 'couplemusic-v1-';
+const BUFFER_LOW_THRESHOLD = 256 * 1024;
+const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateShortRoomCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes)
+    .map((b) => ROOM_CHARS[b % ROOM_CHARS.length])
+    .join('');
+}
+
+export function normalizeRoomCode(raw: string): string {
+  const fromUrl = raw.match(/[?&]join=([A-Za-z0-9]+)/i)?.[1] ?? raw;
+  return fromUrl
+    .replace(/^CM:/i, '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 8);
+}
+
+export function peerIdForRoom(code: string): string {
+  return `${ID_PREFIX}${normalizeRoomCode(code)}-A`;
+}
+
+export interface RoomTransportCallbacks {
+  onStatus: (status: string) => void;
+  onChannelState: (state: RTCDataChannelState | 'closed') => void;
+  onMessage: (raw: string) => void;
+  onBinary: (buf: ArrayBuffer) => void;
+  onError: (msg: string) => void;
+}
+
+export class PeerJsTransport {
+  private peer: Peer | null = null;
+  private conn: DataConnection | null = null;
+  private turnEndpoint = '';
+  private localFp: string | null = null;
+  private remoteFp: string | null = null;
+
+  constructor(private readonly callbacks: RoomTransportCallbacks) {}
+
+  setTurnEndpoint(url: string): void {
+    this.turnEndpoint = url.trim();
+  }
+
+  getLocalFingerprint(): string | null {
+    return this.localFp;
+  }
+
+  getRemoteFingerprint(): string | null {
+    return this.remoteFp;
+  }
+
+  isOpen(): boolean {
+    return Boolean(this.conn?.open);
+  }
+
+  async createRoom(code: string): Promise<void> {
+    this.close();
+    const iceServers = await fetchIceServers(this.turnEndpoint);
+    const id = peerIdForRoom(code);
+    this.callbacks.onStatus('Opening room…');
+
+    await new Promise<void>((resolve, reject) => {
+      const peer = new Peer(id, { config: { iceServers } });
+      this.peer = peer;
+      let settled = false;
+
+      peer.on('open', () => {
+        if (!settled) {
+          settled = true;
+          this.callbacks.onStatus(`Waiting for partner (${code})`);
+          resolve();
+        }
+      });
+
+      peer.on('connection', (incoming) => {
+        // Reject any 3rd device while already connected or connecting.
+        if (this.conn && this.conn.open) {
+          incoming.close();
+          return;
+        }
+        this.attachConnection(incoming);
+      });
+
+      peer.on('disconnected', () => {
+        this.callbacks.onStatus('Signaling disconnected — reconnecting…');
+        peer.reconnect();
+      });
+
+      peer.on('error', (err) => {
+        const msg = err.type === 'unavailable-id'
+          ? 'Room code already in use — create a new room.'
+          : `Connection error: ${err.message || err.type}`;
+        this.callbacks.onError(msg);
+        if (!settled) {
+          settled = true;
+          reject(new Error(msg));
+        }
+      });
+    });
+  }
+
+  async joinRoom(code: string): Promise<void> {
+    this.close();
+    const clean = normalizeRoomCode(code);
+    if (clean.length < 4) throw new Error('Enter a valid room code.');
+    const iceServers = await fetchIceServers(this.turnEndpoint);
+    this.callbacks.onStatus(`Joining room ${clean}…`);
+
+    await new Promise<void>((resolve, reject) => {
+      const peer = new Peer({ config: { iceServers } });
+      this.peer = peer;
+      let settled = false;
+
+      peer.on('open', () => {
+        const conn = peer.connect(peerIdForRoom(clean), {
+          reliable: true,
+          serialization: 'raw'
+        });
+        this.attachConnection(conn);
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      });
+
+      peer.on('error', (err) => {
+        const msg = err.type === 'peer-unavailable'
+          ? `Room ${clean} not found — make sure Phone A has the app open.`
+          : `Connection error: ${err.message || err.type}`;
+        this.callbacks.onError(msg);
+        if (!settled) {
+          settled = true;
+          reject(new Error(msg));
+        }
+      });
+    });
+  }
+
+  send(data: string): boolean {
+    if (this.conn?.open) {
+      this.conn.send(data);
+      return true;
+    }
+    return false;
+  }
+
+  async sendBinaryWithBackpressure(data: ArrayBuffer): Promise<boolean> {
+    const conn = this.conn;
+    if (!conn?.open) return false;
+    const dc = conn.dataChannel;
+    if (dc && dc.bufferedAmount > BUFFER_LOW_THRESHOLD * 2) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          dc.removeEventListener('bufferedamountlow', done);
+          dc.removeEventListener('close', done);
+          resolve();
+        };
+        dc.bufferedAmountLowThreshold = BUFFER_LOW_THRESHOLD;
+        dc.addEventListener('bufferedamountlow', done, { once: true });
+        dc.addEventListener('close', done, { once: true });
+      });
+    }
+    if (!conn.open) return false;
+    conn.send(data);
+    return true;
+  }
+
+  close(): void {
+    if (this.conn) {
+      this.conn.removeAllListeners();
+      this.conn.close();
+      this.conn = null;
+    }
+    if (this.peer) {
+      this.peer.removeAllListeners();
+      this.peer.destroy();
+      this.peer = null;
+    }
+    this.localFp = null;
+    this.remoteFp = null;
+    this.callbacks.onChannelState('closed');
+  }
+
+  private attachConnection(conn: DataConnection): void {
+    this.conn = conn;
+    this.callbacks.onChannelState('connecting');
+
+    conn.on('open', () => {
+      const pc = conn.peerConnection;
+      this.localFp = extractSdpFingerprint(pc?.localDescription?.sdp ?? '');
+      this.remoteFp = extractSdpFingerprint(pc?.remoteDescription?.sdp ?? '');
+      if (conn.dataChannel) {
+        conn.dataChannel.binaryType = 'arraybuffer';
+        conn.dataChannel.bufferedAmountLowThreshold = BUFFER_LOW_THRESHOLD;
+      }
+      this.callbacks.onChannelState('open');
+      this.callbacks.onStatus('Connected');
+    });
+
+    conn.on('data', (raw: unknown) => {
+      if (typeof raw === 'string') {
+        this.callbacks.onMessage(raw);
+      } else if (raw instanceof ArrayBuffer) {
+        this.callbacks.onBinary(raw);
+      } else if (ArrayBuffer.isView(raw)) {
+        const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
+        this.callbacks.onBinary(ab);
+      } else if (raw instanceof Blob) {
+        void raw.arrayBuffer().then((ab) => this.callbacks.onBinary(ab));
+      }
+    });
+
+    conn.on('close', () => {
+      this.conn = null;
+      this.callbacks.onChannelState('closed');
+      this.callbacks.onStatus('Disconnected');
+    });
+
+    conn.on('error', (err) => {
+      this.callbacks.onError(`Data error: ${err.message || err.type}`);
+    });
+  }
+}

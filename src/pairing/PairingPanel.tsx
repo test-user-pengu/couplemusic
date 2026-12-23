@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { PeerRole } from '../connection/peerClient';
+import { normalizeRoomCode } from '../connection/peerJsTransport';
 
 interface PairingPanelProps {
   role: PeerRole;
@@ -8,6 +9,7 @@ interface PairingPanelProps {
   channelState: RTCDataChannelState | 'closed';
   firebaseEnabled: boolean;
   roomCode: string;
+  shareUrl: string;
   localToken: string;
   safetyCode: string;
   safetyConfirmed: boolean;
@@ -15,6 +17,8 @@ interface PairingPanelProps {
   dtlsLocal: string | null;
   dtlsRemote: string | null;
   paired: boolean;
+  onCreateSimpleRoom: () => void;
+  onJoinSimpleRoom: (code: string) => void;
   onCreateFirebaseRoom: () => void;
   onJoinFirebaseRoom: (code: string) => void;
   onCreateManualOffer: () => void;
@@ -22,7 +26,8 @@ interface PairingPanelProps {
   onApplyManualAnswer: (token: string) => void;
   onConfirmSafety: () => void;
   onUnpair: () => void;
-  onCopy: (text: string) => void;
+  onCopy: (text: string, label?: string) => void;
+  onShareLink: (url: string, code: string) => void;
   onPaste: () => Promise<string>;
 }
 
@@ -32,120 +37,95 @@ export function PairingPanel(props: PairingPanelProps) {
   const [qrDataUrl, setQrDataUrl] = useState('');
 
   useEffect(() => {
-    const payload = props.roomCode ? `CM:${props.roomCode}` : '';
+    const payload = props.shareUrl || (props.roomCode ? `CM:${props.roomCode}` : '');
     if (!payload) {
       setQrDataUrl('');
       return;
     }
-    void QRCode.toDataURL(payload, { width: 180, margin: 1 })
+    void QRCode.toDataURL(payload, { width: 190, margin: 1 })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(''));
-  }, [props.roomCode]);
+  }, [props.shareUrl, props.roomCode]);
+
+  const handleJoin = () => {
+    const clean = normalizeRoomCode(joinCode);
+    if (!clean) return;
+    if (props.firebaseEnabled) props.onJoinFirebaseRoom(clean);
+    else props.onJoinSimpleRoom(clean);
+  };
 
   return (
     <>
       <section className="card">
-        <h2>Pair &amp; Connect</h2>
+        <h2>Connect in 5 Seconds</h2>
         <p className="muted">
-          Status: <strong>{props.status}</strong> · DataChannel: <strong>{props.channelState}</strong> · Role:{' '}
-          <strong>Phone {props.role}</strong>
+          Status: <strong>{props.status}</strong> · {props.channelState === 'open' ? '🟢 Live' : '⚪ Not connected'}
         </p>
 
-        {props.firebaseEnabled ? (
-          <>
-            <h3>Firebase Room (10-min one-time code / QR)</h3>
-            <div className="row">
-              <button onClick={props.onCreateFirebaseRoom}>Phone A: New Pairing Code</button>
-            </div>
-            {props.roomCode && (
-              <>
-                <div className="safety-box">{props.roomCode}</div>
-                {qrDataUrl && (
-                  <div className="qr-wrap">
-                    <img src={qrDataUrl} alt="Pairing QR" width={180} height={180} />
-                  </div>
-                )}
-                <div className="row">
-                  <button className="ghost small" onClick={() => props.onCopy(props.roomCode)}>
-                    Copy Code
-                  </button>
-                  <span className="muted">Expires in 10 min · 3rd device rejected</span>
-                </div>
-              </>
-            )}
-            <div className="row">
-              <input
-                type="text"
-                placeholder="Enter 8-char room code (or paste CM:...)"
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.replace(/^CM:/i, '').toUpperCase().trim())}
-              />
-              <button
-                disabled={joinCode.length < 4}
-                onClick={() => props.onJoinFirebaseRoom(joinCode)}
-              >
-                Phone B: Join
-              </button>
-            </div>
-          </>
-        ) : (
-          <p className="warn-text">
-            Firebase is not configured (optional). Use copy-paste pairing below, or add your free Spark config in Settings.
-          </p>
-        )}
-      </section>
+        <button
+          style={{ padding: '13px 16px', fontSize: '0.96rem' }}
+          onClick={props.firebaseEnabled ? props.onCreateFirebaseRoom : props.onCreateSimpleRoom}
+        >
+          {props.roomCode && props.role === 'A' ? '✨ New Room Code' : '✨ Create Room & Link'}
+        </button>
 
-      <section className="card">
-        <h2>Direct Copy-Paste Connect (zero server)</h2>
-        <div className="row">
-          <button onClick={props.onCreateManualOffer}>Phone A: Create Offer</button>
-        </div>
-        {props.localToken && (
+        {props.roomCode && (
           <>
-            <textarea readOnly value={props.localToken} />
-            <div className="row">
-              <button className="small" onClick={() => props.onCopy(props.localToken)}>
-                Copy My Code
+            <div className="safety-box" style={{ fontSize: '1.35rem', letterSpacing: '3px' }}>
+              {props.roomCode}
+            </div>
+            {qrDataUrl && (
+              <div className="qr-wrap">
+                <img src={qrDataUrl} alt="Scan to join room" width={190} height={190} />
+              </div>
+            )}
+            <p className="muted" style={{ textAlign: 'center' }}>
+              Partner scans QR with phone camera, taps the link, or enters the code.
+            </p>
+            <div className="row" style={{ justifyContent: 'center' }}>
+              {props.shareUrl && (
+                <button onClick={() => props.onShareLink(props.shareUrl, props.roomCode)}>
+                  📤 Share Link
+                </button>
+              )}
+              {props.shareUrl && (
+                <button className="ghost" onClick={() => props.onCopy(props.shareUrl, 'Link copied')}>
+                  Copy Link
+                </button>
+              )}
+              <button className="ghost" onClick={() => props.onCopy(props.roomCode, 'Room code copied')}>
+                Copy Code
               </button>
-              <span className="mono">{props.localToken.length} chars</span>
             </div>
           </>
         )}
-        <textarea
-          value={remoteToken}
-          onChange={(e) => setRemoteToken(e.target.value)}
-          placeholder="Paste partner Offer or Answer code"
-        />
-        <div className="row">
-          <button
-            className="ghost small"
-            onClick={() => void props.onPaste().then((t) => t && setRemoteToken(t))}
-          >
-            Paste
-          </button>
-          <button
-            className="small"
-            disabled={!remoteToken.trim()}
-            onClick={() => props.onAcceptManualOffer(remoteToken)}
-          >
-            Phone B: Accept
-          </button>
-          <button
-            className="small"
-            disabled={!remoteToken.trim()}
-            onClick={() => props.onApplyManualAnswer(remoteToken)}
-          >
-            Phone A: Connect
-          </button>
+
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <h3>Or join partner’s room</h3>
+          <div className="row" style={{ marginTop: 6 }}>
+            <input
+              type="text"
+              placeholder="Enter 6-char code or paste link"
+              value={joinCode}
+              onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
+              style={{ flex: 1, letterSpacing: '2px', fontWeight: 600 }}
+            />
+            <button disabled={joinCode.length < 4} onClick={handleJoin}>
+              Join
+            </button>
+          </div>
+          <p className="mono">
+            Signaling: {props.firebaseEnabled ? 'Your Firebase Spark project' : 'Zero-setup P2P room (PeerJS)'}
+          </p>
         </div>
       </section>
 
       {(props.safetyCode || props.paired) && (
         <section className="card">
-          <h2>Safety Code Verification</h2>
+          <h2>Safety Code</h2>
           {props.safetyCode && (
             <>
-              <p className="muted">Confirm these 6 groups match on BOTH phones:</p>
+              <p className="muted">Verify both phones show the same code:</p>
               <div className="safety-box">{props.safetyCode}</div>
               <div className="row between">
                 <span className="mono">
@@ -167,11 +147,57 @@ export function PairingPanel(props: PairingPanelProps) {
           </div>
           <div className="row">
             <button className="danger small" onClick={props.onUnpair}>
-              Unpair &amp; Reset Room
+              Unpair / Leave Room
             </button>
           </div>
         </section>
       )}
+
+      <details className="card">
+        <summary style={{ cursor: 'pointer', fontSize: '0.84rem', color: 'var(--muted)' }}>
+          Advanced: offline manual SDP copy-paste
+        </summary>
+        <div className="row" style={{ marginTop: 8 }}>
+          <button className="ghost small" onClick={props.onCreateManualOffer}>
+            Create Offer
+          </button>
+        </div>
+        {props.localToken && (
+          <>
+            <textarea readOnly value={props.localToken} />
+            <button className="ghost small" onClick={() => props.onCopy(props.localToken, 'Code copied')}>
+              Copy Offer/Answer
+            </button>
+          </>
+        )}
+        <textarea
+          value={remoteToken}
+          onChange={(e) => setRemoteToken(e.target.value)}
+          placeholder="Paste partner Offer or Answer"
+        />
+        <div className="row">
+          <button
+            className="ghost small"
+            onClick={() => void props.onPaste().then((t) => t && setRemoteToken(t))}
+          >
+            Paste
+          </button>
+          <button
+            className="ghost small"
+            disabled={!remoteToken.trim()}
+            onClick={() => props.onAcceptManualOffer(remoteToken)}
+          >
+            Accept Offer
+          </button>
+          <button
+            className="ghost small"
+            disabled={!remoteToken.trim()}
+            onClick={() => props.onApplyManualAnswer(remoteToken)}
+          >
+            Apply Answer
+          </button>
+        </div>
+      </details>
     </>
   );
 }
