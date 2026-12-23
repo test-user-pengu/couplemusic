@@ -1,10 +1,11 @@
-import { Peer, type DataConnection } from 'peerjs';
+import { Peer, util, type DataConnection } from 'peerjs';
 import { extractSdpFingerprint } from '../security/crypto';
 import { fetchIceServers } from './peerClient';
 
 const ID_PREFIX = 'couplemusic-v1-';
 const BUFFER_LOW_THRESHOLD = 256 * 1024;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CONNECT_TIMEOUT_MS = 18_000;
 
 export function generateShortRoomCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
@@ -34,12 +35,26 @@ export interface RoomTransportCallbacks {
   onError: (msg: string) => void;
 }
 
+async function buildIceConfig(turnEndpoint: string): Promise<RTCConfiguration> {
+  const baseServers = [...(util.defaultConfig.iceServers as RTCIceServer[])];
+  if (turnEndpoint.trim()) {
+    const extra = await fetchIceServers(turnEndpoint);
+    for (const s of extra) {
+      if (!baseServers.some((b) => JSON.stringify(b.urls) === JSON.stringify(s.urls))) {
+        baseServers.push(s);
+      }
+    }
+  }
+  return { iceServers: baseServers };
+}
+
 export class PeerJsTransport {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private turnEndpoint = '';
   private localFp: string | null = null;
   private remoteFp: string | null = null;
+  private connectTimer: number | null = null;
 
   constructor(private readonly callbacks: RoomTransportCallbacks) {}
 
@@ -61,16 +76,29 @@ export class PeerJsTransport {
 
   async createRoom(code: string): Promise<void> {
     this.close();
-    const iceServers = await fetchIceServers(this.turnEndpoint);
+    const rtcConfig = await buildIceConfig(this.turnEndpoint);
     const id = peerIdForRoom(code);
-    this.callbacks.onStatus('Opening room…');
+    this.callbacks.onStatus('Opening room server…');
 
     await new Promise<void>((resolve, reject) => {
-      const peer = new Peer(id, { config: { iceServers } });
+      const peer = new Peer(id, {
+        secure: true,
+        config: rtcConfig
+      });
       this.peer = peer;
       let settled = false;
 
+      const openTimeout = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          const msg = 'Could not reach PeerJS signaling server (0.peerjs.com). Check internet or retry.';
+          this.callbacks.onError(msg);
+          reject(new Error(msg));
+        }
+      }, CONNECT_TIMEOUT_MS);
+
       peer.on('open', () => {
+        window.clearTimeout(openTimeout);
         if (!settled) {
           settled = true;
           this.callbacks.onStatus(`Waiting for partner (${code})`);
@@ -79,23 +107,31 @@ export class PeerJsTransport {
       });
 
       peer.on('connection', (incoming) => {
-        // Reject any 3rd device while already connected or connecting.
-        if (this.conn && this.conn.open) {
+        // Reject any 3rd device while already connected.
+        if (this.conn?.open) {
           incoming.close();
           return;
         }
+        // Replace stale half-open connection if partner retried.
+        if (this.conn && !this.conn.open) {
+          this.conn.removeAllListeners();
+          this.conn.close();
+          this.conn = null;
+        }
+        this.callbacks.onStatus('Partner joined — linking P2P…');
         this.attachConnection(incoming);
       });
 
       peer.on('disconnected', () => {
-        this.callbacks.onStatus('Signaling disconnected — reconnecting…');
-        peer.reconnect();
+        this.callbacks.onStatus('Signaling paused — reconnecting…');
+        if (!peer.destroyed) peer.reconnect();
       });
 
       peer.on('error', (err) => {
+        window.clearTimeout(openTimeout);
         const msg = err.type === 'unavailable-id'
-          ? 'Room code already in use — create a new room.'
-          : `Connection error: ${err.message || err.type}`;
+          ? 'Room code already in use — tap New Room Code.'
+          : `Signaling error: ${err.message || err.type}`;
         this.callbacks.onError(msg);
         if (!settled) {
           settled = true;
@@ -109,15 +145,29 @@ export class PeerJsTransport {
     this.close();
     const clean = normalizeRoomCode(code);
     if (clean.length < 4) throw new Error('Enter a valid room code.');
-    const iceServers = await fetchIceServers(this.turnEndpoint);
-    this.callbacks.onStatus(`Joining room ${clean}…`);
+    const rtcConfig = await buildIceConfig(this.turnEndpoint);
+    this.callbacks.onStatus(`Contacting signaling for ${clean}…`);
 
     await new Promise<void>((resolve, reject) => {
-      const peer = new Peer({ config: { iceServers } });
+      const peer = new Peer({
+        secure: true,
+        config: rtcConfig
+      });
       this.peer = peer;
       let settled = false;
 
+      const openTimeout = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          const msg = 'Could not reach PeerJS signaling server (0.peerjs.com). Check internet or retry.';
+          this.callbacks.onError(msg);
+          reject(new Error(msg));
+        }
+      }, CONNECT_TIMEOUT_MS);
+
       peer.on('open', () => {
+        window.clearTimeout(openTimeout);
+        this.callbacks.onStatus(`Dialing room ${clean}…`);
         const conn = peer.connect(peerIdForRoom(clean), {
           reliable: true,
           serialization: 'raw'
@@ -130,8 +180,9 @@ export class PeerJsTransport {
       });
 
       peer.on('error', (err) => {
+        window.clearTimeout(openTimeout);
         const msg = err.type === 'peer-unavailable'
-          ? `Room ${clean} not found — make sure Phone A has the app open.`
+          ? `Room ${clean} not found — keep Phone A open on this page and check the code.`
           : `Connection error: ${err.message || err.type}`;
         this.callbacks.onError(msg);
         if (!settled) {
@@ -172,6 +223,7 @@ export class PeerJsTransport {
   }
 
   close(): void {
+    this.clearConnectTimer();
     if (this.conn) {
       this.conn.removeAllListeners();
       this.conn.close();
@@ -187,11 +239,36 @@ export class PeerJsTransport {
     this.callbacks.onChannelState('closed');
   }
 
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) {
+      window.clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+  }
+
   private attachConnection(conn: DataConnection): void {
     this.conn = conn;
+    this.clearConnectTimer();
     this.callbacks.onChannelState('connecting');
 
+    this.connectTimer = window.setTimeout(() => {
+      if (this.conn === conn && !conn.open) {
+        const ice = conn.peerConnection?.iceConnectionState ?? 'unknown';
+        this.callbacks.onError(
+          `Direct connection timed out (ICE: ${ice}). Try both phones on same Wi-Fi, or add a custom TURN endpoint in Settings.`
+        );
+      }
+    }, CONNECT_TIMEOUT_MS);
+
+    conn.on('iceStateChanged', (state) => {
+      this.callbacks.onStatus(`Connecting (ICE: ${state})…`);
+      if (state === 'failed') {
+        this.callbacks.onError('WebRTC ICE failed (strict network/NAT). Retry or use Wi-Fi / TURN.');
+      }
+    });
+
     conn.on('open', () => {
+      this.clearConnectTimer();
       const pc = conn.peerConnection;
       this.localFp = extractSdpFingerprint(pc?.localDescription?.sdp ?? '');
       this.remoteFp = extractSdpFingerprint(pc?.remoteDescription?.sdp ?? '');
@@ -217,12 +294,14 @@ export class PeerJsTransport {
     });
 
     conn.on('close', () => {
+      this.clearConnectTimer();
       this.conn = null;
       this.callbacks.onChannelState('closed');
       this.callbacks.onStatus('Disconnected');
     });
 
     conn.on('error', (err) => {
+      this.clearConnectTimer();
       this.callbacks.onError(`Data error: ${err.message || err.type}`);
     });
   }

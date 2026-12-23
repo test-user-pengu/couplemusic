@@ -124,7 +124,7 @@ export function SettingsView(props: SettingsViewProps) {
         <h2>What Leaves Your Phones</h2>
         <p className="mono">
           • STUN (`stun.l.google.com:19302`): sees your IP address to establish direct P2P.
-          <br />• Default signaling (`0.peerjs.com`): sees only temporary room ID, SDP handshake, and IP so you can pair with a link or 6-char code. Zero songs/photos/secrets.
+          <br />• Default signaling (`0.peerjs.com`) &amp; built-in PeerJS TURN relays (`eu-0/us-0.turn.peerjs.com`): see temporary room ID, SDP handshake, IP, and encrypted WebRTC packets when relay is needed. Zero readable songs/photos/secrets.
           <br />• Optional Firebase Spark (if enabled in Settings): replaces PeerJS using your own anon UIDs, ephemeral ECDH keys, and temporary SDP signaling (deleted after connect).
           <br />• Optional TURN relay (if enabled): relays encrypted WebRTC packets when direct P2P fails.
           <br />• Optional GIPHY (if enabled &amp; you search): search query text only. Never used for 18+.
