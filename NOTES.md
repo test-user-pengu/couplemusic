@@ -1,38 +1,32 @@
 # NOTES.md
 
-## Phones & SDK
-- OnePlus 13R (launched Android 15 / API 35, OxygenOS 15)
-- Motorola Edge 70 (launched Android 16 / API 36, Hello UI)
-- `minSdk = 35`, `compileSdk = 36`, `targetSdk = 36`
+## Target
+- PWA (React + TypeScript + Vite) for Android Chrome on **OnePlus 13R** & **Motorola Edge 70**.
+- No voice/mic features. Native Android scaffold removed from working tree (kept in git history `e1233b6`).
 
 ## Done
-- Created fresh project at `C:\Users\subhu\Downloads\CoupleMusic` with `SPEC.md` and local git repo.
-- Scaffolded Stage 1 audio-priority test APK (`com.couplemusic.app`):
-  - WebRTC voice (`io.getstream:stream-webrtc-android:1.3.10`) with gzip+Base64 copy-paste SDP+ICE signaling (`stun:stun.l.google.com:19302`) — zero server/Firebase setup.
-  - `JavaAudioDeviceModule` overridden to `AudioAttributes(USAGE_MEDIA, CONTENT_TYPE_MUSIC)` + selectable `AudioSource` (`MIC` vs `VOICE_COMMUNICATION`), AEC/NS toggles, and `setPreferredInputDevice(TYPE_BUILTIN_MIC)`.
-  - Explicit `AudioManager.MODE_NORMAL` + `clearCommunicationDevice()` / SCO off enforcement + live telemetry (`mode`, active recording input device, active playback output device, `communicationDevice`, `isBluetoothScoOn`).
-  - Built-in looping chord tone (`AudioTrack` `USAGE_MEDIA`) + system file picker (`OpenDocument` → `MediaPlayer` `USAGE_MEDIA`) so music plays on Bluetooth A2DP immediately.
-  - Separate Music/Voice volume sliders, Mute, live mic RMS meter, unit tests for SDP codec (`SdpCodecTest`).
+- Updated `SPEC.md` for PWA pivot + explicit Section 10 (dropped/changed web limitations).
+- Scaffolded Stage 1 PWA (`CoupleMusic`):
+  - `src/connection/sdpCodec.ts` — copy-paste Base64URL SDP+ICE encoder/decoder (zero server setup for Stage 1).
+  - `src/connection/peerClient.ts` — WebRTC DataChannel (`sync`) with `stun:stun.l.google.com:19302` and 4s ICE gathering timeout.
+  - `src/sync/syncEngine.ts` — pure TS NTP-style ping/pong clock offset, `seq` conflict resolution (higher `seq` wins, `'A'` tie-breaker), scheduled start (`+600ms`), drift controller (`<40ms` noop, `40..500ms` rate nudge `0.98/1.02`, `>500ms` seek), manual BT delay offset.
+  - `src/library/audioStore.ts` — IndexedDB persistence (`couple-music-db`) + Web Crypto SHA-256 hash.
+  - `src/App.tsx` — dark one-hand Stage 1 UI, Media Session API (`play`/`pause`/`seekto`), live telemetry (`RTT`, `offset`, `drift`, `rate`, `seq`, `visibility`, event log for screen-lock check).
+  - `public/manifest.webmanifest`, `public/sw.js`, `public/icon.svg` — installable PWA shell.
+  - Unit tests: `src/connection/sdpCodec.test.ts`, `src/sync/syncEngine.test.ts`.
 
-## Not Yet Verified (must run after Android Studio install)
-- Project has **NOT** been compiled or tested yet (Android SDK / JDK 17 not installed on this machine).
-- Must verify real Bluetooth A2DP stereo + built-in mic routing on **OnePlus 13R** and **Motorola Edge 70** (especially whether OxygenOS/Hello UI keeps `MODE_NORMAL` and `TYPE_BUILTIN_MIC` without dropping A2DP to HFP/SCO).
+## Blockers / Not Yet Verified
+- **Node.js / npm is NOT installed** on this PC (`winget` is available). So `npm install`, `npm run build`, and `npm test` have **NOT** been run yet.
+- WebRTC + Media Session + screen-locked timer throttling on Android Chrome (OnePlus 13R & Moto Edge 70) must be tested on real devices over **HTTPS** (or `localhost` via adb port forward; Android Chrome requires HTTPS for PWA install & reliable Media Session/Service Worker).
 
 ## Next
-- Install Android Studio, open `C:\Users\subhu\Downloads\CoupleMusic`, sync Gradle, build debug APK, install on both phones, run Stage 1 2-phone audio test, report results (esp. audio quality + active recording/output device readout).
-- Only after Stage 1 passes (or options are chosen if it fails), move to Stage 2 (short architecture & plan).
+- Install Node.js LTS (e.g. `winget install OpenJS.NodeJS.LTS`), run `npm install`, `npm test`, `npm run build`, fix any errors.
+- Host `dist/` on a free HTTPS host (e.g. Cloudflare Pages / GitHub Pages) or serve locally via HTTPS/tunnel, then run Stage 1 2-phone sync + screen-locked test.
+- Stop and wait for Stage 1 results before Stage 2.
 
-## Known Risks
-- `MODE_NORMAL` + `USAGE_MEDIA` keeps A2DP stereo on most phones, but hardware AEC/NS may be weaker than `MODE_IN_COMMUNICATION` or OEMs may force SCO if `VOICE_COMMUNICATION` audio source is used (hence the live `MIC` vs `VOICE_COMMUNICATION` toggle in Stage 1).
-- `setAudioMode` / `communicationDevice` in OxygenOS or Hello UI may override on WebRTC track start — watch the live telemetry line and test "Force Phone Mic + Normal Mode".
-- Stage 1 uses `keepScreenOn` (no foreground service yet); locked-screen background voice FGS is Stage 6.
-- `gradlew` jar is not committed; Android Studio will download Gradle `9.1.0` from `gradle-wrapper.properties`.
-
-## Library Versions (verified via docs/Maven; not yet compiled)
-- AGP: `9.0.0` (built-in Kotlin, no `org.jetbrains.kotlin.android` plugin)
-- Gradle: `9.1.0`
-- Compose Compiler plugin: `2.2.10`
-- Compose BOM: `2026.11.01`
-- `androidx.activity:activity-compose`: `1.13.1`
-- `io.getstream:stream-webrtc-android`: `1.3.10`
-- `junit:junit`: `4.13.2`
+## Library Versions (checked via web; not yet installed/locked)
+- `react` / `react-dom`: `^19.3.1`
+- `vite`: `^8.4.5`
+- `@vitejs/plugin-react`: `^5.0.0` (verify exact compatible version on `npm install`)
+- `typescript`: `^5.8.0`
+- `vitest`: `^5.1.2`
