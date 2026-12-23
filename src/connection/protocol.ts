@@ -1,0 +1,46 @@
+import type { PlaylistState, TrackMeta } from '../library/db';
+import type { EncryptedBox } from '../security/crypto';
+import type { GestureId } from '../fun/gestures';
+import type { SyncState } from '../sync/syncEngine';
+
+export type TrackSummary = Omit<TrackMeta, 'hasLocalBlob' | 'partnerHas' | 'addedBy'>;
+
+export type P2PMessage =
+  // Pairing & security handshake
+  | { type: 'hello'; pubKeyJwk: JsonWebKey; dtlsFingerprint: string | null }
+  | { type: 'safety-confirm'; ok: boolean }
+  | { type: 'unpair' }
+  // Sync clock & playback
+  | { type: 'ping'; id: number; t1: number }
+  | { type: 'pong'; id: number; t1: number; t2: number; t3: number }
+  | { type: 'state'; state: SyncState }
+  | { type: 'playlist'; playlist: PlaylistState }
+  | { type: 'buffering'; buffering: boolean }
+  // Library catalog
+  | { type: 'catalog'; tracks: TrackSummary[] }
+  | { type: 'dedication'; hash: string; text: string }
+  // Chunked transfer control (binary frames carry raw chunk bytes)
+  | { type: 'xfer-req'; hash: string; startChunk: number; chunkSize: number }
+  | { type: 'xfer-meta'; hash: string; totalSize: number; chunkSize: number; mime: string; totalChunks: number }
+  | { type: 'xfer-done'; hash: string }
+  | { type: 'xfer-err'; hash: string; reason: string }
+  // Couple fun (E2E encrypted where private)
+  | { type: 'emoji'; emoji: string }
+  | { type: 'gesture'; id: GestureId }
+  | { type: 'secret'; id: string; box: EncryptedBox; createdAt: number }
+  | { type: 'memory'; id: string; date: string; box: EncryptedBox; createdAt: number }
+  | { type: 'sticker'; id: string; name: string; mime: string; adult: boolean; box: EncryptedBox; createdAt: number }
+  | { type: 'giphy'; url: string; title: string }
+  // Private 18+ dual consent + remote delete
+  | { type: 'adult-toggle'; enabled: boolean }
+  | { type: 'delete-item'; scope: 'secret' | 'memory' | 'sticker'; id: string };
+
+export function parseP2PMessage(raw: string): P2PMessage | null {
+  try {
+    const obj = JSON.parse(raw) as { type?: unknown };
+    if (!obj || typeof obj.type !== 'string') return null;
+    return obj as P2PMessage;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,175 @@
+import type { TrackMeta } from '../library/db';
+import type { TransferProgress } from '../transfer/transferManager';
+import { GESTURES, QUICK_EMOJIS, type GestureId } from '../fun/gestures';
+
+interface PlayerViewProps {
+  track: TrackMeta | null;
+  isPlaying: boolean;
+  currentSec: number;
+  durationSec: number;
+  shuffle: boolean;
+  repeat: 'off' | 'all' | 'one';
+  manualDelayMs: number;
+  rttMs: number | null;
+  offsetMs: number;
+  driftMs: number;
+  rate: number;
+  transfer: TransferProgress | null;
+  hidePrivateMetadata: boolean;
+  connected: boolean;
+  onPlayPause: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onSeek: (sec: number) => void;
+  onToggleShuffle: () => void;
+  onCycleRepeat: () => void;
+  onDelayChange: (ms: number) => void;
+  onSendEmoji: (emoji: string) => void;
+  onSendGesture: (id: GestureId) => void;
+  onSetDedication: (hash: string, text: string) => void;
+}
+
+function fmt(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function PlayerView(props: PlayerViewProps) {
+  const { track } = props;
+  const coverSrc = !props.hidePrivateMetadata ? track?.coverDataUrl : undefined;
+
+  return (
+    <>
+      <section className="card">
+        <div className={`cover ${props.isPlaying ? 'pulse' : ''}`}>
+          {coverSrc ? <img src={coverSrc} alt="" /> : <span>🎧</span>}
+        </div>
+        <div style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: '1.12rem', fontWeight: 700 }}>
+            {track ? (props.hidePrivateMetadata ? 'Private session track' : track.title) : 'No song selected'}
+          </div>
+          <div className="muted">
+            {track
+              ? props.hidePrivateMetadata
+                ? 'Metadata hidden while 18+ mode is active'
+                : `${track.artist}${track.album ? ` · ${track.album}` : ''}`
+              : 'Import a song in Library or pick one from Playlist'}
+          </div>
+          {track?.dedication && !props.hidePrivateMetadata && (
+            <p style={{ color: 'var(--accent)', fontSize: '0.82rem', margin: '6px 0 0' }}>
+              💌 “{track.dedication}”
+            </p>
+          )}
+        </div>
+
+        {props.transfer && (
+          <div>
+            <div className="mono">
+              {props.transfer.direction === 'recv' ? 'Receiving' : 'Sending'} song… {props.transfer.percent}%
+            </div>
+            <div className="progress-bar">
+              <div style={{ width: `${props.transfer.percent}%` }} />
+            </div>
+          </div>
+        )}
+
+        <div>
+          <input
+            type="range"
+            min={0}
+            max={props.durationSec || 1}
+            step={0.1}
+            value={Math.min(props.currentSec, props.durationSec || 1)}
+            disabled={!track}
+            onChange={(e) => props.onSeek(Number(e.target.value))}
+          />
+          <div className="row between mono">
+            <span>{fmt(props.currentSec)}</span>
+            <span>{fmt(props.durationSec)}</span>
+          </div>
+        </div>
+
+        <div className="row between" style={{ justifyContent: 'center' }}>
+          <button
+            className={props.shuffle ? 'small' : 'ghost small'}
+            onClick={props.onToggleShuffle}
+            title="Shuffle"
+          >
+            🔀
+          </button>
+          <button className="ghost" onClick={props.onPrev} disabled={!track}>
+            ⏮
+          </button>
+          <button onClick={props.onPlayPause} disabled={!track} style={{ padding: '12px 24px', fontSize: '1.05rem' }}>
+            {props.isPlaying ? '⏸ Pause' : '▶ Play'}
+          </button>
+          <button className="ghost" onClick={props.onNext} disabled={!track}>
+            ⏭
+          </button>
+          <button
+            className={props.repeat !== 'off' ? 'small' : 'ghost small'}
+            onClick={props.onCycleRepeat}
+            title="Repeat"
+          >
+            {props.repeat === 'one' ? '🔂' : '🔁'}
+          </button>
+        </div>
+
+        <div>
+          <div className="mono">Bluetooth delay: {props.manualDelayMs} ms</div>
+          <input
+            type="range"
+            min={-500}
+            max={500}
+            step={10}
+            value={props.manualDelayMs}
+            onChange={(e) => props.onDelayChange(Number(e.target.value))}
+          />
+        </div>
+
+        <div className="mono" style={{ textAlign: 'center' }}>
+          RTT: {props.rttMs ?? '-'}ms · Offset: {props.offsetMs}ms · Drift: {props.driftMs}ms · {props.rate}x
+        </div>
+
+        {track && (
+          <div className="row">
+            <button
+              className="ghost small"
+              style={{ flex: 1 }}
+              onClick={() => {
+                const note = window.prompt('Dedicate this song (short message):', track.dedication ?? '');
+                if (note !== null) props.onSetDedication(track.hash, note.trim());
+              }}
+            >
+              💌 {track.dedication ? 'Edit dedication' : 'Dedicate this song'}
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Quick Reactions {props.connected ? '' : '(offline)'}</h2>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              className="ghost small"
+              onClick={() => props.onSendEmoji(em)}
+              style={{ fontSize: '1.05rem', padding: '6px 9px' }}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          {GESTURES.map((g) => (
+            <button key={g.id} className="ghost small" onClick={() => props.onSendGesture(g.id)}>
+              {g.emoji} {g.label}
+            </button>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}

@@ -1,3 +1,4 @@
+import { extractSdpFingerprint } from '../security/crypto';
 import { decodeSdpToken, encodeSdpToken } from './sdpCodec';
 
 export type PeerRole = 'A' | 'B';
@@ -5,61 +6,108 @@ export type PeerRole = 'A' | 'B';
 export interface PeerCallbacks {
   onStatus: (status: string) => void;
   onChannelState: (state: RTCDataChannelState | 'closed') => void;
-  onTokenReady: (token: string) => void;
+  onTokenReady: (token: string, rawSdp: string) => void;
   onMessage: (raw: string) => void;
+  onBinary: (buf: ArrayBuffer) => void;
+  onNeedReconnect?: () => void;
 }
 
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
-const ICE_GATHER_TIMEOUT_MS = 4000;
+const DEFAULT_STUN: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+const ICE_GATHER_TIMEOUT_MS = 4500;
+const BUFFER_LOW_THRESHOLD = 256 * 1024;
+
+export async function fetchIceServers(turnEndpoint?: string): Promise<RTCIceServer[]> {
+  const servers: RTCIceServer[] = [...DEFAULT_STUN];
+  if (!turnEndpoint?.trim()) return servers;
+  try {
+    const res = await fetch(turnEndpoint.trim(), { method: 'GET' });
+    if (!res.ok) return servers;
+    const data = (await res.json()) as { iceServers?: RTCIceServer[] } | RTCIceServer;
+    if ('iceServers' in data && Array.isArray(data.iceServers)) {
+      return [...servers, ...data.iceServers];
+    }
+    if ('urls' in data) {
+      return [...servers, data];
+    }
+  } catch {
+    // Fallback to STUN only.
+  }
+  return servers;
+}
 
 export class PeerClient {
   private pc: RTCPeerConnection | null = null;
   private dc: RTCDataChannel | null = null;
   private gatherTimer: number | null = null;
   private pendingTokenIsOffer: boolean | null = null;
+  private localFingerprint: string | null = null;
+  private remoteFingerprint: string | null = null;
+  private turnEndpoint = '';
 
   constructor(private readonly callbacks: PeerCallbacks) {}
 
-  async createOffer(): Promise<void> {
-    this.close();
-    const pc = this.createPeerConnection();
-    const dc = pc.createDataChannel('sync', { ordered: true });
-    this.attachDataChannel(dc);
-
-    this.callbacks.onStatus('Creating offer & gathering ICE...');
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    this.beginIceWait(true);
+  setTurnEndpoint(url: string): void {
+    this.turnEndpoint = url.trim();
   }
 
-  async acceptOffer(offerToken: string): Promise<void> {
-    const payload = decodeSdpToken(offerToken);
-    if (!payload.isOffer) {
-      throw new Error('Expected an Offer code, got an Answer code.');
+  getLocalFingerprint(): string | null {
+    return this.localFingerprint;
+  }
+
+  getRemoteFingerprint(): string | null {
+    return this.remoteFingerprint;
+  }
+
+  async createOffer(iceRestart = false): Promise<string> {
+    if (!iceRestart || !this.pc) {
+      this.close();
+      const pc = await this.createPeerConnection();
+      const dc = pc.createDataChannel('sync', { ordered: true });
+      this.attachDataChannel(dc);
     }
+    const pc = this.pc!;
+    this.callbacks.onStatus(iceRestart ? 'Reconnecting...' : 'Creating offer & gathering ICE...');
+    const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+    await pc.setLocalDescription(offer);
+    this.localFingerprint = extractSdpFingerprint(pc.localDescription?.sdp ?? '');
+    return this.waitForGatheredSdp(true);
+  }
+
+  async acceptOffer(offerTokenOrRaw: string, isRawSdp = false): Promise<string> {
+    const sdp = isRawSdp
+      ? offerTokenOrRaw
+      : (() => {
+          const payload = decodeSdpToken(offerTokenOrRaw);
+          if (!payload.isOffer) throw new Error('Expected an Offer code, got an Answer code.');
+          return payload.sdp;
+        })();
+
     this.close();
-    const pc = this.createPeerConnection();
-    pc.ondatachannel = (event) => {
-      this.attachDataChannel(event.channel);
-    };
+    const pc = await this.createPeerConnection();
+    pc.ondatachannel = (event) => this.attachDataChannel(event.channel);
 
     this.callbacks.onStatus('Applying offer & gathering ICE...');
-    await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
+    this.remoteFingerprint = extractSdpFingerprint(sdp);
+    await pc.setRemoteDescription({ type: 'offer', sdp });
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    this.beginIceWait(false);
+    this.localFingerprint = extractSdpFingerprint(pc.localDescription?.sdp ?? '');
+    return this.waitForGatheredSdp(false);
   }
 
-  async applyAnswer(answerToken: string): Promise<void> {
-    if (!this.pc) {
-      throw new Error('Create an offer first.');
-    }
-    const payload = decodeSdpToken(answerToken);
-    if (payload.isOffer) {
-      throw new Error('Expected an Answer code, got an Offer code.');
-    }
+  async applyAnswer(answerTokenOrRaw: string, isRawSdp = false): Promise<void> {
+    if (!this.pc) throw new Error('Create an offer first.');
+    const sdp = isRawSdp
+      ? answerTokenOrRaw
+      : (() => {
+          const payload = decodeSdpToken(answerTokenOrRaw);
+          if (payload.isOffer) throw new Error('Expected an Answer code, got an Offer code.');
+          return payload.sdp;
+        })();
+
     this.callbacks.onStatus('Applying answer...');
-    await this.pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
+    this.remoteFingerprint = extractSdpFingerprint(sdp);
+    await this.pc.setRemoteDescription({ type: 'answer', sdp });
   }
 
   send(data: string): boolean {
@@ -68,6 +116,30 @@ export class PeerClient {
       return true;
     }
     return false;
+  }
+
+  async sendBinaryWithBackpressure(data: ArrayBuffer): Promise<boolean> {
+    const dc = this.dc;
+    if (!dc || dc.readyState !== 'open') return false;
+    if (dc.bufferedAmount > BUFFER_LOW_THRESHOLD * 2) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          dc.removeEventListener('bufferedamountlow', done);
+          dc.removeEventListener('close', done);
+          resolve();
+        };
+        dc.bufferedAmountLowThreshold = BUFFER_LOW_THRESHOLD;
+        dc.addEventListener('bufferedamountlow', done, { once: true });
+        dc.addEventListener('close', done, { once: true });
+      });
+    }
+    if (dc.readyState !== 'open') return false;
+    dc.send(data);
+    return true;
+  }
+
+  isOpen(): boolean {
+    return this.dc?.readyState === 'open';
   }
 
   close(): void {
@@ -91,68 +163,82 @@ export class PeerClient {
     this.callbacks.onChannelState('closed');
   }
 
-  private createPeerConnection(): RTCPeerConnection {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  private async createPeerConnection(): Promise<RTCPeerConnection> {
+    const iceServers = await fetchIceServers(this.turnEndpoint);
+    const pc = new RTCPeerConnection({ iceServers });
     this.pc = pc;
 
-    pc.onicegatheringstatechange = () => {
-      if (pc.iceGatheringState === 'complete') {
-        this.finishIceWait();
-      }
-    };
-
     pc.oniceconnectionstatechange = () => {
-      this.callbacks.onStatus(`ICE: ${pc.iceConnectionState}`);
+      const state = pc.iceConnectionState;
+      this.callbacks.onStatus(`Connection: ${state}`);
+      if (state === 'failed' || state === 'disconnected') {
+        this.callbacks.onNeedReconnect?.();
+      }
     };
 
     return pc;
   }
 
   private attachDataChannel(channel: RTCDataChannel): void {
+    channel.binaryType = 'arraybuffer';
+    channel.bufferedAmountLowThreshold = BUFFER_LOW_THRESHOLD;
     this.dc = channel;
     this.callbacks.onChannelState(channel.readyState);
+
     channel.onopen = () => {
       this.callbacks.onChannelState('open');
-      this.callbacks.onStatus('Connected (DataChannel open)');
+      this.callbacks.onStatus('Connected');
     };
     channel.onclose = () => {
       this.callbacks.onChannelState('closed');
-      this.callbacks.onStatus('DataChannel closed');
+      this.callbacks.onStatus('Disconnected');
     };
     channel.onerror = () => {
-      this.callbacks.onStatus('DataChannel error');
+      this.callbacks.onStatus('Connection error');
     };
     channel.onmessage = (event) => {
       if (typeof event.data === 'string') {
         this.callbacks.onMessage(event.data);
+      } else if (event.data instanceof ArrayBuffer) {
+        this.callbacks.onBinary(event.data);
       }
     };
   }
 
-  private beginIceWait(isOffer: boolean): void {
+  private waitForGatheredSdp(isOffer: boolean): Promise<string> {
     this.pendingTokenIsOffer = isOffer;
     this.clearGatherTimer();
-    if (this.pc?.iceGatheringState === 'complete') {
-      this.finishIceWait();
-      return;
-    }
-    this.gatherTimer = window.setTimeout(() => this.finishIceWait(), ICE_GATHER_TIMEOUT_MS);
-  }
+    const pc = this.pc!;
 
-  private finishIceWait(): void {
-    if (this.pendingTokenIsOffer === null) return;
-    const isOffer = this.pendingTokenIsOffer;
-    this.pendingTokenIsOffer = null;
-    this.clearGatherTimer();
-    const sdp = this.pc?.localDescription?.sdp;
-    if (!sdp) {
-      this.callbacks.onStatus('Missing local SDP');
-      return;
-    }
-    this.callbacks.onTokenReady(encodeSdpToken(isOffer, sdp));
-    this.callbacks.onStatus(
-      isOffer ? 'Offer ready — copy & send to Phone B' : 'Answer ready — copy & send to Phone A'
-    );
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        if (this.pendingTokenIsOffer === null) return;
+        this.pendingTokenIsOffer = null;
+        this.clearGatherTimer();
+        pc.onicegatheringstatechange = null;
+        const sdp = pc.localDescription?.sdp;
+        if (!sdp) {
+          reject(new Error('Missing local SDP'));
+          return;
+        }
+        this.localFingerprint = extractSdpFingerprint(sdp);
+        const token = encodeSdpToken(isOffer, sdp);
+        this.callbacks.onTokenReady(token, sdp);
+        this.callbacks.onStatus(
+          isOffer ? 'Offer ready — send to Phone B' : 'Answer ready — send back to Phone A'
+        );
+        resolve(sdp);
+      };
+
+      if (pc.iceGatheringState === 'complete') {
+        finish();
+        return;
+      }
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') finish();
+      };
+      this.gatherTimer = window.setTimeout(finish, ICE_GATHER_TIMEOUT_MS);
+    });
   }
 
   private clearGatherTimer(): void {

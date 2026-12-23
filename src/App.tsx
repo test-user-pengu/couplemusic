@@ -1,97 +1,308 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PeerClient, type PeerRole } from './connection/peerClient';
+import { parseP2PMessage, type P2PMessage, type TrackSummary } from './connection/protocol';
+import { FunView, type DecryptedMemory, type DecryptedSecret, type ViewSticker } from './components/FunView';
+import { LibraryView } from './components/LibraryView';
+import { PlayerView } from './components/PlayerView';
+import { PlaylistView } from './components/PlaylistView';
+import { SettingsView } from './components/SettingsView';
+import { triggerGestureVibration, type GestureId } from './fun/gestures';
+import { getEnvGiphyKey } from './fun/giphy';
 import {
-  hashBlobSha256,
-  loadStage1Track,
-  saveStage1Track,
-  type StoredTrack
-} from './library/audioStore';
+  idbClear,
+  idbDelete,
+  idbGet,
+  idbGetAll,
+  idbPut,
+  type MemoryRecord,
+  type PlaylistState,
+  type SecretMessageRecord,
+  type StickerRecord,
+  type TrackMeta
+} from './library/db';
+import { parseId3v2, probeAudioDuration } from './library/metadata';
+import {
+  addToPlaylist,
+  emptyPlaylist,
+  moveInPlaylist,
+  nextPlaylistIndex,
+  prevPlaylistIndex,
+  removeFromPlaylist
+} from './library/playlist';
+import {
+  FirebaseSignaling,
+  generateRoomCode,
+  getEnvFirebaseConfig,
+  isValidFirebaseConfig,
+  type FirebaseClientConfig
+} from './pairing/firebaseSignaling';
+import { PairingPanel } from './pairing/PairingPanel';
+import {
+  computeSafetyCode,
+  decryptBytes,
+  decryptText,
+  deriveSharedAesKey,
+  encryptBytes,
+  encryptText,
+  generateIdentityKeyPair,
+  generateLocalStorageKey,
+  hashPinWithSalt,
+  hashSha256Hex,
+  stripImageMetadata,
+  verifyPin,
+  type SafetyIdentity
+} from './security/crypto';
 import {
   addClockSample,
   computeDriftDecision,
   computeExpectedPositionSec,
-  parseSyncMessage,
   SCHEDULE_LEAD_MS,
   shouldApplyIncomingState,
   type ClockSample,
   type SyncAction,
-  type SyncMessage,
   type SyncState
 } from './sync/syncEngine';
+import { TransferManager, type TransferProgress } from './transfer/transferManager';
+
+type Tab = 'player' | 'library' | 'playlist' | 'fun' | 'pair' | 'settings';
+
+interface FloatingFx {
+  id: number;
+  emoji: string;
+  leftPct: number;
+}
+
+interface StoredPrefs {
+  dateNight: boolean;
+  calmMode: boolean;
+  manualDelayMs: number;
+  firebaseConfig: FirebaseClientConfig;
+  turnEndpoint: string;
+  giphyKey: string;
+  pinHash?: string;
+  pinSalt?: string;
+}
+
+const DEFAULT_PREFS: StoredPrefs = {
+  dateNight: false,
+  calmMode: false,
+  manualDelayMs: 0,
+  firebaseConfig: getEnvFirebaseConfig() ?? { apiKey: '', authDomain: '', projectId: '', appId: '' },
+  turnEndpoint: '',
+  giphyKey: getEnvGiphyKey()
+};
 
 const PING_INTERVAL_MS = 3000;
 
-function formatTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '0:00';
-  const s = Math.floor(sec);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function randomId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const peerRef = useRef<PeerClient | null>(null);
+  const signalingRef = useRef<FirebaseSignaling | null>(null);
+  const transferRef = useRef<TransferManager | null>(null);
+  const identityRef = useRef<SafetyIdentity | null>(null);
+  const localAesRef = useRef<CryptoKey | null>(null);
+  const sharedAesRef = useRef<CryptoKey | null>(null);
+  const peerPubJwkRef = useRef<JsonWebKey | null>(null);
+  const roomCodeRef = useRef('');
+  const unsubRoomRef = useRef<(() => void) | null>(null);
+
   const roleRef = useRef<PeerRole>('A');
   const samplesRef = useRef<ClockSample[]>([]);
   const offsetMsRef = useRef(0);
   const pingIdRef = useRef(0);
   const syncStateRef = useRef<SyncState | null>(null);
-  const trackRef = useRef<StoredTrack | null>(null);
   const manualDelayRef = useRef(0);
   const applyingRemoteRef = useRef(false);
-  const lastPingTsRef = useRef(0);
-  const lastTimeUpdateTsRef = useRef(0);
   const scheduleTimerRef = useRef<number | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const pendingPlayHashRef = useRef<string | null>(null);
+  const downloadQueueRef = useRef<string[]>([]);
+  const fxCounterRef = useRef(0);
+  const stickerUrlsRef = useRef<string[]>([]);
+  const tracksRef = useRef<TrackMeta[]>([]);
+  const playlistRef = useRef<PlaylistState>(emptyPlaylist());
+  const calmRef = useRef(false);
+  const adultLocalRef = useRef(false);
+  const adultPartnerRef = useRef(false);
+  const prefsRef = useRef<StoredPrefs>(DEFAULT_PREFS);
+  const onlineRef = useRef(navigator.onLine);
+  const reconnectTimerRef = useRef<number | null>(null);
 
+  const [tab, setTab] = useState<Tab>('player');
   const [role, setRole] = useState<PeerRole>('A');
-  const [status, setStatus] = useState('Idle');
+  const [status, setStatus] = useState('Offline — open Pair to connect');
+  const [bannerErr, setBannerErr] = useState('');
   const [channelState, setChannelState] = useState<RTCDataChannelState | 'closed'>('closed');
   const [localToken, setLocalToken] = useState('');
-  const [remoteToken, setRemoteToken] = useState('');
-  const [track, setTrack] = useState<StoredTrack | null>(null);
-  const [partnerTrackHash, setPartnerTrackHash] = useState('');
-  const [partnerTrackName, setPartnerTrackName] = useState('');
+  const [roomCode, setRoomCode] = useState('');
+  const [safetyCode, setSafetyCode] = useState('');
+  const [safetyConfirmed, setSafetyConfirmed] = useState(false);
+  const [partnerConfirmed, setPartnerConfirmed] = useState(false);
+  const [paired, setPaired] = useState(false);
+  const [dtlsLocal, setDtlsLocal] = useState<string | null>(null);
+  const [dtlsRemote, setDtlsRemote] = useState<string | null>(null);
+
+  const [tracks, setTracks] = useState<TrackMeta[]>([]);
+  const [playlist, setPlaylist] = useState<PlaylistState>(emptyPlaylist());
+  const [currentHash, setCurrentHash] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
   const [durationSec, setDurationSec] = useState(0);
-  const [manualDelayMs, setManualDelayMs] = useState(0);
   const [rttMs, setRttMs] = useState<number | null>(null);
   const [offsetMs, setOffsetMs] = useState(0);
   const [driftMs, setDriftMs] = useState(0);
   const [rate, setRate] = useState(1);
-  const [seq, setSeq] = useState(0);
-  const [visibility, setVisibility] = useState(document.visibilityState);
-  const [logs, setLogs] = useState<string[]>([]);
+  const [transfer, setTransfer] = useState<TransferProgress | null>(null);
 
-  const pushLog = (msg: string) => {
-    const stamp = new Date().toLocaleTimeString();
-    setLogs((prev) => [`${stamp} ${msg}`, ...prev].slice(0, 30));
-  };
+  const [prefs, setPrefs] = useState<StoredPrefs>(DEFAULT_PREFS);
+  const [pinLocked, setPinLocked] = useState(false);
+  const [pinAttempt, setPinAttempt] = useState('');
+  const [pinErr, setPinErr] = useState('');
 
+  const [fxList, setFxList] = useState<FloatingFx[]>([]);
+  const [secrets, setSecrets] = useState<DecryptedSecret[]>([]);
+  const [memories, setMemories] = useState<DecryptedMemory[]>([]);
+  const [stickers, setStickers] = useState<ViewSticker[]>([]);
+  const [adultLocalOn, setAdultLocalOn] = useState(false);
+  const [adultPartnerOn, setAdultPartnerOn] = useState(false);
+  const [lastReceivedGif, setLastReceivedGif] = useState<{ url: string; title: string } | null>(null);
+
+  const tracksByHash = useMemo(() => {
+    const map = new Map<string, TrackMeta>();
+    tracks.forEach((t) => map.set(t.hash, t));
+    return map;
+  }, [tracks]);
+
+  const currentTrack = currentHash ? tracksByHash.get(currentHash) ?? null : null;
+  const connected = channelState === 'open';
+  const firebaseEnabled = isValidFirebaseConfig(prefs.firebaseConfig);
+  const hidePrivateMetadata = adultLocalOn && adultPartnerOn;
+
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+
+  useEffect(() => {
+    playlistRef.current = playlist;
+  }, [playlist]);
+
+  useEffect(() => {
+    calmRef.current = prefs.calmMode;
+    manualDelayRef.current = prefs.manualDelayMs;
+    prefsRef.current = prefs;
+    peerRef.current?.setTurnEndpoint(prefs.turnEndpoint);
+  }, [prefs]);
+
+  useEffect(() => {
+    adultLocalRef.current = adultLocalOn;
+    adultPartnerRef.current = adultPartnerOn;
+    updateMediaSession(currentTrack, adultLocalOn && adultPartnerOn);
+  }, [adultLocalOn, adultPartnerOn, currentTrack]);
+
+  const sendJson = (msg: P2PMessage) => peerRef.current?.send(JSON.stringify(msg)) ?? false;
   const sharedNow = () => Date.now() + (roleRef.current === 'B' ? offsetMsRef.current : 0);
 
-  const sendMsg = (msg: SyncMessage) => peerRef.current?.send(JSON.stringify(msg)) ?? false;
+  const activeEncKey = () => sharedAesRef.current ?? localAesRef.current;
 
-  const setAudioSrcFromTrack = (next: StoredTrack) => {
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-    }
-    const url = URL.createObjectURL(next.blob);
-    objectUrlRef.current = url;
-    trackRef.current = next;
-    setTrack(next);
-    if (audioRef.current) {
-      audioRef.current.src = url;
-    }
-    updateMediaSession(next);
+  const spawnFx = (emoji: string, count = 4) => {
+    if (calmRef.current) return;
+    const batch: FloatingFx[] = Array.from({ length: count }, () => ({
+      id: ++fxCounterRef.current,
+      emoji,
+      leftPct: 10 + Math.random() * 75
+    }));
+    setFxList((prev) => [...prev, ...batch].slice(-24));
+    window.setTimeout(() => {
+      const ids = new Set(batch.map((b) => b.id));
+      setFxList((prev) => prev.filter((item) => !ids.has(item.id)));
+    }, 2800);
   };
 
-  const updateMediaSession = (t: StoredTrack | null) => {
-    if (!('mediaSession' in navigator) || !t) return;
+  const updateMediaSession = (track: TrackMeta | null, hidePrivate: boolean) => {
+    if (!('mediaSession' in navigator)) return;
+    if (!track) {
+      navigator.mediaSession.metadata = null;
+      return;
+    }
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.name,
-      artist: 'CoupleMusic'
+      title: hidePrivate ? 'Private Session' : track.title,
+      artist: hidePrivate ? 'CoupleMusic' : track.artist,
+      album: hidePrivate ? '' : track.album,
+      artwork:
+        !hidePrivate && track.coverDataUrl
+          ? [{ src: track.coverDataUrl, sizes: '512x512' }]
+          : []
     });
+  };
+
+  const refreshTracks = async () => {
+    const all = await idbGetAll<TrackMeta>('tracks');
+    all.sort((a, b) => b.addedAt - a.addedAt);
+    tracksRef.current = all;
+    setTracks(all);
+  };
+
+  const refreshPrivateItems = async () => {
+    const key = localAesRef.current;
+    if (!key) return;
+    const rawSecrets = await idbGetAll<SecretMessageRecord>('secrets');
+    const decSecrets: DecryptedSecret[] = [];
+    for (const r of rawSecrets.sort((a, b) => b.createdAt - a.createdAt)) {
+      const text = await decryptText(key, r.box).catch(() => '[Encrypted]');
+      decSecrets.push({ id: r.id, from: r.from, text, createdAt: r.createdAt });
+    }
+    setSecrets(decSecrets);
+
+    const rawMems = await idbGetAll<MemoryRecord>('memories');
+    const decMems: DecryptedMemory[] = [];
+    for (const m of rawMems.sort((a, b) => b.date.localeCompare(a.date))) {
+      const text = await decryptText(key, m.box).catch(() => '[Encrypted]');
+      decMems.push({ id: m.id, date: m.date, text, createdAt: m.createdAt });
+    }
+    setMemories(decMems);
+
+    stickerUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    stickerUrlsRef.current = [];
+    const rawStickers = await idbGetAll<StickerRecord>('stickers');
+    const viewStickers: ViewSticker[] = [];
+    for (const s of rawStickers.sort((a, b) => b.createdAt - a.createdAt)) {
+      const url = URL.createObjectURL(s.blob);
+      stickerUrlsRef.current.push(url);
+      viewStickers.push({ id: s.id, name: s.name, mime: s.mime, url, adult: s.adult, from: s.from });
+    }
+    setStickers(viewStickers);
+  };
+
+  const loadAudioBlobForTrack = async (hash: string): Promise<boolean> => {
+    const blob = await idbGet<Blob>('audioBlobs', hash);
+    if (!blob || !audioRef.current) return false;
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    const url = URL.createObjectURL(blob);
+    audioUrlRef.current = url;
+    audioRef.current.src = url;
+    setCurrentHash(hash);
+    const meta = tracksRef.current.find((t) => t.hash === hash) ?? null;
+    updateMediaSession(meta, adultLocalRef.current && adultPartnerRef.current);
+    return true;
   };
 
   const clearScheduledStart = () => {
@@ -101,85 +312,97 @@ export function App() {
     }
   };
 
-  const applySyncState = (state: SyncState) => {
+  const sendCatalog = () => {
+    const summaries: TrackSummary[] = tracksRef.current
+      .filter((t) => t.hasLocalBlob)
+      .map(({ hasLocalBlob: _h, partnerHas: _p, addedBy: _a, ...rest }) => rest);
+    sendJson({ type: 'catalog', tracks: summaries });
+  };
+
+  const sendPing = () => {
+    if (roleRef.current !== 'B') return;
+    const id = ++pingIdRef.current;
+    sendJson({ type: 'ping', id, t1: Date.now() });
+  };
+
+  const applySyncState = async (state: SyncState) => {
     const audio = audioRef.current;
     if (!audio) return;
     clearScheduledStart();
     syncStateRef.current = state;
-    setSeq(state.seq);
+
+    if (state.trackHash && state.trackHash !== currentHash) {
+      const loaded = await loadAudioBlobForTrack(state.trackHash);
+      if (!loaded) {
+        pendingPlayHashRef.current = state.trackHash;
+        if (peerRef.current?.isOpen()) {
+          setStatus('Downloading song from partner…');
+          void transferRef.current?.requestTrack(state.trackHash);
+        } else {
+          setBannerErr('Song unavailable locally while partner is offline.');
+        }
+        return;
+      }
+    }
 
     applyingRemoteRef.current = true;
-    const finishFlag = () => {
-      window.setTimeout(() => {
-        applyingRemoteRef.current = false;
-      }, 150);
-    };
+    const finishFlag = () => window.setTimeout(() => { applyingRemoteRef.current = false; }, 180);
 
     if (state.action === 'pause') {
       audio.playbackRate = 1;
       setRate(1);
       audio.pause();
-      if (Number.isFinite(state.positionSec)) {
-        audio.currentTime = Math.max(0, state.positionSec);
-      }
+      if (Number.isFinite(state.positionSec)) audio.currentTime = Math.max(0, state.positionSec);
       setIsPlaying(false);
-      pushLog(`pause @ ${state.positionSec.toFixed(2)}s (seq ${state.seq})`);
       finishFlag();
       return;
     }
 
     if (state.action === 'seek') {
       audio.currentTime = Math.max(0, state.positionSec);
-      pushLog(`seek -> ${state.positionSec.toFixed(2)}s (seq ${state.seq})`);
       finishFlag();
       return;
     }
 
-    // Play scheduled slightly in the future in shared clock time.
     const waitMs = state.targetSharedTimeMs - sharedNow();
-    const startPlayback = () => {
+    const startNow = () => {
       const targetSec = computeExpectedPositionSec(state, sharedNow(), manualDelayRef.current);
       audio.playbackRate = 1;
       setRate(1);
       audio.currentTime = targetSec;
       audio
         .play()
-        .then(() => {
-          setIsPlaying(true);
-          pushLog(`play @ ${targetSec.toFixed(2)}s (seq ${state.seq}, wait ${Math.round(waitMs)}ms)`);
-        })
-        .catch((err) => {
-          setStatus(`Tap Play once to allow audio: ${String(err)}`);
-          pushLog(`play blocked: ${String(err)}`);
-        })
+        .then(() => setIsPlaying(true))
+        .catch(() => setBannerErr('Tap Play once so Chrome allows audio playback.'))
         .finally(finishFlag);
     };
 
     if (waitMs > 15) {
-      scheduleTimerRef.current = window.setTimeout(startPlayback, waitMs);
+      scheduleTimerRef.current = window.setTimeout(startNow, waitMs);
     } else {
-      startPlayback();
+      startNow();
     }
   };
 
-  const broadcastAction = (action: SyncAction, posSec?: number) => {
+  const broadcastAction = (action: SyncAction, posSec?: number, trackHashOverride?: string) => {
     const audio = audioRef.current;
+    const hash = trackHashOverride ?? currentHash ?? '';
     const nextSeq = (syncStateRef.current?.seq ?? 0) + 1;
-    const positionSec = posSec ?? audio?.currentTime ?? 0;
     const wasPlaying = syncStateRef.current?.action === 'play';
     const effectiveAction: SyncAction = action === 'seek' && wasPlaying ? 'play' : action;
+    const positionSec = posSec ?? audio?.currentTime ?? 0;
     const targetSharedTimeMs =
-      action === 'play' ? sharedNow() + SCHEDULE_LEAD_MS : sharedNow();
-    const nextState: SyncState = {
+      effectiveAction === 'play' ? sharedNow() + SCHEDULE_LEAD_MS : sharedNow();
+    const state: SyncState = {
       seq: nextSeq,
       sender: roleRef.current,
       action: effectiveAction,
       positionSec,
       targetSharedTimeMs,
-      trackHash: trackRef.current?.hash ?? ''
+      trackHash: hash
     };
-    applySyncState(nextState);
-    sendMsg({ type: 'state', state: nextState });
+    void applySyncState(state);
+    sendJson({ type: 'state', state });
   };
 
   const checkDrift = () => {
@@ -187,11 +410,9 @@ export function App() {
     const state = syncStateRef.current;
     if (!audio || !state || state.action !== 'play' || audio.paused) return;
     if (scheduleTimerRef.current !== null) return;
-
     const expected = computeExpectedPositionSec(state, sharedNow(), manualDelayRef.current);
     const decision = computeDriftDecision(expected, audio.currentTime);
     setDriftMs(Math.round(decision.driftMs));
-
     if (decision.kind === 'none') {
       if (audio.playbackRate !== 1) {
         audio.playbackRate = 1;
@@ -206,322 +427,951 @@ export function App() {
       audio.playbackRate = 1;
       setRate(1);
       audio.currentTime = decision.targetSec;
-      pushLog(`hard seek (drift ${Math.round(decision.driftMs)}ms)`);
     }
   };
 
-  const sendPing = () => {
-    if (roleRef.current !== 'B') return;
-    const id = ++pingIdRef.current;
-    lastPingTsRef.current = Date.now();
-    sendMsg({ type: 'ping', id, t1: lastPingTsRef.current });
+  const commitPlaylist = async (next: PlaylistState, broadcast = true) => {
+    playlistRef.current = next;
+    setPlaylist(next);
+    await idbPut('playlist', 'shared', next);
+    if (broadcast) sendJson({ type: 'playlist', playlist: next });
   };
 
+  const selectAndPlayHash = async (hash: string) => {
+    setBannerErr('');
+    const idx = playlistRef.current.trackHashes.indexOf(hash);
+    if (idx >= 0) {
+      await commitPlaylist({ ...playlistRef.current, currentIndex: idx, seq: playlistRef.current.seq + 1 });
+    }
+    const ok = await loadAudioBlobForTrack(hash);
+    if (!ok) {
+      if (peerRef.current?.isOpen()) {
+        pendingPlayHashRef.current = hash;
+        setStatus('Requesting song from partner…');
+        void transferRef.current?.requestTrack(hash);
+      } else {
+        setBannerErr('Partner is offline — this song is unavailable until reconnected.');
+      }
+      return;
+    }
+    broadcastAction('play', 0, hash);
+  };
+
+  const stepPlaylist = (direction: 'next' | 'prev') => {
+    const pl = playlistRef.current;
+    const idx = direction === 'next' ? nextPlaylistIndex(pl) : prevPlaylistIndex(pl);
+    if (idx < 0 || idx >= pl.trackHashes.length) return;
+    void commitPlaylist({ ...pl, currentIndex: idx, seq: pl.seq + 1 });
+    void selectAndPlayHash(pl.trackHashes[idx]);
+  };
+
+  const savePrefs = async (next: StoredPrefs) => {
+    prefsRef.current = next;
+    setPrefs(next);
+    await idbPut('kv', 'prefs', next);
+  };
+
+  const handleCompletePairingKey = async (peerJwk: JsonWebKey, remoteDtls: string | null) => {
+    const identity = identityRef.current;
+    if (!identity) return;
+    peerPubJwkRef.current = peerJwk;
+    const aes = await deriveSharedAesKey(identity.privateKey, peerJwk);
+    sharedAesRef.current = aes;
+    const code = await computeSafetyCode(identity.publicKeyJwk, peerJwk);
+    setSafetyCode(code);
+    setPaired(true);
+    setDtlsLocal(peerRef.current?.getLocalFingerprint() ?? null);
+    setDtlsRemote(remoteDtls ?? peerRef.current?.getRemoteFingerprint() ?? null);
+    await idbPut('kv', 'peerPubKeyJwk', peerJwk);
+  };
+
+  const handleIncomingMessage = async (msg: P2PMessage) => {
+    switch (msg.type) {
+      case 'hello':
+        await handleCompletePairingKey(msg.pubKeyJwk, msg.dtlsFingerprint);
+        return;
+      case 'safety-confirm':
+        setPartnerConfirmed(msg.ok);
+        return;
+      case 'unpair':
+        await performLocalUnpair(false);
+        setStatus('Partner unpaired');
+        return;
+      case 'ping': {
+        const t2 = Date.now();
+        sendJson({ type: 'pong', id: msg.id, t1: msg.t1, t2, t3: Date.now() });
+        return;
+      }
+      case 'pong': {
+        const res = addClockSample(samplesRef.current, msg.t1, msg.t2, msg.t3, Date.now());
+        samplesRef.current = res.samples;
+        offsetMsRef.current = res.best.offsetMs;
+        setRttMs(Math.round(res.best.rttMs));
+        setOffsetMs(Math.round(res.best.offsetMs));
+        return;
+      }
+      case 'state':
+        if (shouldApplyIncomingState(syncStateRef.current, msg.state)) {
+          await applySyncState(msg.state);
+        }
+        return;
+      case 'buffering':
+        if (msg.buffering && syncStateRef.current?.action === 'play') {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+          setStatus('Paused — partner buffering');
+        }
+        return;
+      case 'playlist':
+        if (msg.playlist.seq >= playlistRef.current.seq) {
+          await commitPlaylist(msg.playlist, false);
+        }
+        return;
+      case 'catalog': {
+        for (const incoming of msg.tracks) {
+          const existing = await idbGet<TrackMeta>('tracks', incoming.hash);
+          if (existing) {
+            await idbPut('tracks', incoming.hash, {
+              ...existing,
+              partnerHas: true,
+              addedBy: existing.hasLocalBlob && existing.addedBy === 'you' ? 'both' : existing.addedBy,
+              dedication: existing.dedication || incoming.dedication
+            });
+          } else {
+            await idbPut('tracks', incoming.hash, {
+              ...incoming,
+              addedBy: 'partner',
+              hasLocalBlob: false,
+              partnerHas: true
+            });
+          }
+        }
+        await refreshTracks();
+        return;
+      }
+      case 'dedication': {
+        const existing = await idbGet<TrackMeta>('tracks', msg.hash);
+        if (existing) {
+          await idbPut('tracks', msg.hash, { ...existing, dedication: msg.text });
+          await refreshTracks();
+        }
+        return;
+      }
+      case 'xfer-req':
+        void transferRef.current?.handleRequest(msg.hash, msg.startChunk, msg.chunkSize);
+        return;
+      case 'xfer-meta':
+        void transferRef.current?.handleMeta(msg.hash, msg.totalSize, msg.chunkSize, msg.mime);
+        return;
+      case 'xfer-done':
+        void transferRef.current?.handleDone(msg.hash);
+        return;
+      case 'xfer-err':
+        setBannerErr(msg.reason);
+        setTransfer(null);
+        return;
+      case 'emoji':
+        spawnFx(msg.emoji, 5);
+        return;
+      case 'gesture': {
+        triggerGestureVibration(msg.id, calmRef.current);
+        const map: Record<GestureId, string> = {
+          kiss: '💋',
+          hug: '🫂',
+          wink: '😉',
+          'miss-you': '🥺',
+          thinking: '💭'
+        };
+        spawnFx(map[msg.id], 6);
+        return;
+      }
+      case 'secret': {
+        const shared = sharedAesRef.current;
+        const local = localAesRef.current;
+        if (!shared || !local) return;
+        const plain = await decryptText(shared, msg.box).catch(() => null);
+        if (!plain) return;
+        const reEnc = await encryptText(local, plain);
+        await idbPut<SecretMessageRecord>('secrets', msg.id, {
+          id: msg.id,
+          from: 'partner',
+          box: reEnc,
+          createdAt: msg.createdAt
+        });
+        await refreshPrivateItems();
+        spawnFx('💌', 3);
+        return;
+      }
+      case 'memory': {
+        const shared = sharedAesRef.current;
+        const local = localAesRef.current;
+        if (!shared || !local) return;
+        const plain = await decryptText(shared, msg.box).catch(() => null);
+        if (!plain) return;
+        const reEnc = await encryptText(local, plain);
+        await idbPut<MemoryRecord>('memories', msg.id, {
+          id: msg.id,
+          date: msg.date,
+          box: reEnc,
+          createdAt: msg.createdAt
+        });
+        await refreshPrivateItems();
+        return;
+      }
+      case 'sticker': {
+        if (msg.adult && !(adultLocalRef.current && adultPartnerRef.current)) return;
+        const shared = sharedAesRef.current;
+        if (!shared) return;
+        const bytes = await decryptBytes(shared, msg.box).catch(() => null);
+        if (!bytes) return;
+        const blob = new Blob(
+          [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+          { type: msg.mime }
+        );
+        await idbPut<StickerRecord>('stickers', msg.id, {
+          id: msg.id,
+          name: msg.name,
+          mime: msg.mime,
+          blob,
+          adult: msg.adult,
+          from: 'partner',
+          createdAt: msg.createdAt
+        });
+        await refreshPrivateItems();
+        spawnFx(msg.adult ? '🔥' : '✨', 3);
+        return;
+      }
+      case 'giphy':
+        setLastReceivedGif({ url: msg.url, title: msg.title });
+        spawnFx('🎁', 3);
+        return;
+      case 'adult-toggle':
+        setAdultPartnerOn(msg.enabled);
+        if (!msg.enabled) setAdultLocalOn(false);
+        return;
+      case 'delete-item':
+        if (msg.scope === 'secret') await idbDelete('secrets', msg.id);
+        else if (msg.scope === 'memory') await idbDelete('memories', msg.id);
+        else await idbDelete('stickers', msg.id);
+        await refreshPrivateItems();
+        return;
+    }
+  };
+
+  const performLocalUnpair = async (notify: boolean) => {
+    if (notify) sendJson({ type: 'unpair' });
+    unsubRoomRef.current?.();
+    unsubRoomRef.current = null;
+    if (roomCodeRef.current && signalingRef.current) {
+      await signalingRef.current.deleteRoom(roomCodeRef.current).catch(() => undefined);
+    }
+    roomCodeRef.current = '';
+    setRoomCode('');
+    setPaired(false);
+    setSafetyCode('');
+    setSafetyConfirmed(false);
+    setPartnerConfirmed(false);
+    setAdultLocalOn(false);
+    setAdultPartnerOn(false);
+    sharedAesRef.current = null;
+    peerPubJwkRef.current = null;
+    await idbDelete('kv', 'peerPubKeyJwk');
+    await idbDelete('kv', 'roomCode');
+    peerRef.current?.close();
+  };
+
+  const scheduleAutoReconnect = () => {
+    if (!onlineRef.current || !roomCodeRef.current || !signalingRef.current) return;
+    if (reconnectTimerRef.current !== null) return;
+    reconnectTimerRef.current = window.setTimeout(() => {
+      reconnectTimerRef.current = null;
+      if (!peerRef.current?.isOpen() && roleRef.current === 'A' && roomCodeRef.current) {
+        setStatus('Auto-reconnecting…');
+        void peerRef.current
+          ?.createOffer(true)
+          .then((sdp) => signalingRef.current?.publishSignal(roomCodeRef.current, 'restart', sdp))
+          .catch(() => setStatus('Reconnect failed — open Pair'));
+      }
+    }, 2500);
+  };
+
+  const initFirebase = (cfg: FirebaseClientConfig): FirebaseSignaling | null => {
+    if (!isValidFirebaseConfig(cfg)) return null;
+    const sig = new FirebaseSignaling(cfg);
+    signalingRef.current = sig;
+    return sig;
+  };
+
+  const createFirebaseRoom = async () => {
+    const sig = initFirebase(prefsRef.current.firebaseConfig);
+    const id = identityRef.current;
+    if (!sig || !id) return;
+    try {
+      setBannerErr('');
+      roleRef.current = 'A';
+      setRole('A');
+      const code = generateRoomCode();
+      roomCodeRef.current = code;
+      setRoomCode(code);
+      await idbPut('kv', 'roomCode', code);
+      const myUid = await sig.ensureSignedIn();
+      await sig.createRoom(code, id.publicKeyJwk);
+      setStatus(`Room ${code} created (waiting for partner, 10m expiry)`);
+
+      unsubRoomRef.current?.();
+      unsubRoomRef.current = sig.watchRoom(code, (room) => {
+        if (room?.pubKeyB && !peerRef.current?.isOpen()) {
+          void handleCompletePairingKey(room.pubKeyB, null);
+          void peerRef.current
+            ?.createOffer(false)
+            .then((sdp) => sig.publishSignal(code, 'offer', sdp))
+            .catch((e) => setBannerErr(String(e)));
+        }
+      });
+
+      sig.watchSignals(code, myUid, (signal) => {
+        if (signal.kind === 'answer') {
+          void peerRef.current?.applyAnswer(signal.sdp, true).catch((e) => setBannerErr(String(e)));
+        }
+      });
+    } catch (e) {
+      setBannerErr(String(e));
+    }
+  };
+
+  const joinFirebaseRoom = async (code: string) => {
+    const sig = initFirebase(prefsRef.current.firebaseConfig);
+    const id = identityRef.current;
+    if (!sig || !id) return;
+    try {
+      setBannerErr('');
+      roleRef.current = 'B';
+      setRole('B');
+      roomCodeRef.current = code;
+      setRoomCode(code);
+      await idbPut('kv', 'roomCode', code);
+      const myUid = await sig.ensureSignedIn();
+      const room = await sig.joinRoom(code, id.publicKeyJwk);
+      await handleCompletePairingKey(room.pubKeyA, null);
+      setStatus('Joined room — connecting…');
+
+      sig.watchSignals(code, myUid, (signal) => {
+        if (signal.kind === 'offer' || signal.kind === 'restart') {
+          void peerRef.current
+            ?.acceptOffer(signal.sdp, true)
+            .then((sdp) => sig.publishSignal(code, 'answer', sdp))
+            .catch((e) => setBannerErr(String(e)));
+        }
+      });
+    } catch (e) {
+      setBannerErr(String(e));
+    }
+  };
+
+  // Boot once
   useEffect(() => {
     const client = new PeerClient({
       onStatus: (s) => setStatus(s),
       onChannelState: (st) => {
         setChannelState(st);
         if (st === 'open') {
-          pushLog(`DC open as Phone ${roleRef.current}`);
-          if (trackRef.current) {
-            sendMsg({
-              type: 'track',
-              name: trackRef.current.name,
-              hash: trackRef.current.hash,
-              durationSec: audioRef.current?.duration || 0
+          setBannerErr('');
+          setDtlsLocal(client.getLocalFingerprint());
+          setDtlsRemote(client.getRemoteFingerprint());
+          if (identityRef.current) {
+            sendJson({
+              type: 'hello',
+              pubKeyJwk: identityRef.current.publicKeyJwk,
+              dtlsFingerprint: client.getLocalFingerprint()
             });
           }
+          sendCatalog();
+          sendJson({ type: 'playlist', playlist: playlistRef.current });
           if (roleRef.current === 'B') sendPing();
+          // Delete signaling data after connecting (§2).
+          if (roomCodeRef.current && signalingRef.current) {
+            void signalingRef.current.deleteSignals(roomCodeRef.current).catch(() => undefined);
+          }
+        } else if (st === 'closed' && syncStateRef.current?.action === 'play') {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+          setAdultLocalOn(false);
+          setAdultPartnerOn(false);
+          setStatus('Disconnected — playback paused');
+          scheduleAutoReconnect();
         }
       },
-      onTokenReady: (t) => setLocalToken(t),
+      onTokenReady: (token) => setLocalToken(token),
       onMessage: (raw) => {
-        const msg = parseSyncMessage(raw);
-        if (!msg) return;
-        if (msg.type === 'ping') {
-          const t2 = Date.now();
-          sendMsg({ type: 'pong', id: msg.id, t1: msg.t1, t2, t3: Date.now() });
-        } else if (msg.type === 'pong') {
-          const t4 = Date.now();
-          const result = addClockSample(samplesRef.current, msg.t1, msg.t2, msg.t3, t4);
-          samplesRef.current = result.samples;
-          offsetMsRef.current = result.best.offsetMs;
-          setRttMs(Math.round(result.best.rttMs));
-          setOffsetMs(Math.round(result.best.offsetMs));
-        } else if (msg.type === 'track') {
-          setPartnerTrackHash(msg.hash);
-          setPartnerTrackName(msg.name);
-        } else if (msg.type === 'state') {
-          if (shouldApplyIncomingState(syncStateRef.current, msg.state)) {
-            applySyncState(msg.state);
-          } else {
-            pushLog(`ignored stale/tie seq ${msg.state.seq}`);
-          }
-        }
-      }
+        const msg = parseP2PMessage(raw);
+        if (msg) void handleIncomingMessage(msg);
+      },
+      onBinary: (buf) => {
+        void transferRef.current?.handleChunk(buf);
+      },
+      onNeedReconnect: () => scheduleAutoReconnect()
     });
     peerRef.current = client;
 
-    loadStage1Track()
-      .then((saved) => {
-        if (saved) setAudioSrcFromTrack(saved);
-      })
-      .catch(() => setStatus('Could not read IndexedDB'));
+    transferRef.current = new TransferManager(
+      () => peerRef.current,
+      sendJson,
+      (p) => setTransfer(p),
+      (hash, _blob, _mime) => {
+        void (async () => {
+          const meta = await idbGet<TrackMeta>('tracks', hash);
+          if (meta) {
+            await idbPut('tracks', hash, { ...meta, hasLocalBlob: true });
+            await refreshTracks();
+          }
+          if (pendingPlayHashRef.current === hash) {
+            pendingPlayHashRef.current = null;
+            await loadAudioBlobForTrack(hash);
+            if (syncStateRef.current?.trackHash === hash && syncStateRef.current.action === 'play') {
+              await applySyncState(syncStateRef.current);
+            } else {
+              broadcastAction('play', 0, hash);
+            }
+          }
+          const nextQueued = downloadQueueRef.current.shift();
+          if (nextQueued) {
+            void transferRef.current?.requestTrack(nextQueued);
+          }
+        })();
+      },
+      (_hash, reason) => {
+        setBannerErr(reason);
+        setTransfer(null);
+      }
+    );
 
-    const onVis = () => {
-      setVisibility(document.visibilityState);
-      pushLog(`visibility: ${document.visibilityState}`);
+    void (async () => {
+      const savedPrefs = await idbGet<StoredPrefs>('kv', 'prefs');
+      if (savedPrefs) {
+        const merged = {
+          ...DEFAULT_PREFS,
+          ...savedPrefs,
+          firebaseConfig: savedPrefs.firebaseConfig ?? DEFAULT_PREFS.firebaseConfig
+        };
+        setPrefs(merged);
+        prefsRef.current = merged;
+        if (merged.pinHash && merged.pinSalt) setPinLocked(true);
+      }
+
+      let id = await idbGet<SafetyIdentity>('cryptoKeys', 'identity');
+      if (!id) {
+        id = await generateIdentityKeyPair();
+        await idbPut('cryptoKeys', 'identity', id);
+      }
+      identityRef.current = id;
+
+      let localKey = await idbGet<CryptoKey>('cryptoKeys', 'localAes');
+      if (!localKey) {
+        localKey = await generateLocalStorageKey();
+        await idbPut('cryptoKeys', 'localAes', localKey);
+      }
+      localAesRef.current = localKey;
+
+      const savedPeer = await idbGet<JsonWebKey>('kv', 'peerPubKeyJwk');
+      if (savedPeer) {
+        peerPubJwkRef.current = savedPeer;
+        sharedAesRef.current = await deriveSharedAesKey(id.privateKey, savedPeer);
+        setSafetyCode(await computeSafetyCode(id.publicKeyJwk, savedPeer));
+        setPaired(true);
+      }
+
+      const savedRoom = await idbGet<string>('kv', 'roomCode');
+      if (savedRoom) {
+        roomCodeRef.current = savedRoom;
+        setRoomCode(savedRoom);
+      }
+
+      const savedPl = await idbGet<PlaylistState>('playlist', 'shared');
+      if (savedPl) {
+        playlistRef.current = savedPl;
+        setPlaylist(savedPl);
+      }
+
+      await refreshTracks();
+      await refreshPrivateItems();
+    })();
+
+    const onOnline = () => {
+      onlineRef.current = true;
+      scheduleAutoReconnect();
     };
-    document.addEventListener('visibilitychange', onVis);
+    const onOffline = () => {
+      onlineRef.current = false;
+      setStatus('Offline — waiting for network');
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
 
-    const timer = window.setInterval(() => {
-      if (roleRef.current === 'B') sendPing();
+    const interval = window.setInterval(() => {
+      if (roleRef.current === 'B' && peerRef.current?.isOpen()) sendPing();
       checkDrift();
     }, PING_INTERVAL_MS);
 
     return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      window.clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.clearInterval(interval);
       clearScheduledStart();
-      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      unsubRoomRef.current?.();
+      signalingRef.current?.stopWatchingSignals();
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      stickerUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       client.close();
     };
   }, []);
 
+  // Media Session handlers (lock screen + earbud buttons)
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.setActionHandler('play', () => broadcastAction('play'));
     navigator.mediaSession.setActionHandler('pause', () => broadcastAction('pause'));
-    navigator.mediaSession.setActionHandler('seekto', (details) => {
-      if (typeof details.seekTime === 'number') {
-        broadcastAction('seek', details.seekTime);
-        if (isPlaying) broadcastAction('play', details.seekTime);
-      }
+    navigator.mediaSession.setActionHandler('previoustrack', () => stepPlaylist('prev'));
+    navigator.mediaSession.setActionHandler('nexttrack', () => stepPlaylist('next'));
+    navigator.mediaSession.setActionHandler('seekto', (d) => {
+      if (typeof d.seekTime === 'number') broadcastAction('seek', d.seekTime);
     });
-  }, [isPlaying]);
+  }, [currentHash, isPlaying]);
 
-  const handlePickFile = async (file: File | undefined) => {
-    if (!file) return;
-    setStatus('Hashing & saving song to IndexedDB...');
-    const hash = await hashBlobSha256(file);
-    const stored: StoredTrack = {
-      name: file.name,
-      type: file.type || 'audio/mpeg',
-      blob: file,
-      hash,
-      size: file.size
-    };
-    await saveStage1Track(stored);
-    setAudioSrcFromTrack(stored);
-    setStatus('Song saved locally');
-    sendMsg({ type: 'track', name: stored.name, hash: stored.hash, durationSec });
+  const handleImportFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBannerErr('');
+    setStatus(`Importing ${files.length} file(s)…`);
+    for (const file of Array.from(files)) {
+      const buf = await file.arrayBuffer();
+      const hash = await hashSha256Hex(buf);
+      const existing = await idbGet<TrackMeta>('tracks', hash);
+      if (existing?.hasLocalBlob) continue; // SHA-256 duplicate merge
+      const tags = parseId3v2(buf, file.name);
+      const duration = await probeAudioDuration(file);
+      const mime = file.type || 'audio/mpeg';
+      await idbPut('audioBlobs', hash, new Blob([buf], { type: mime }));
+      await idbPut<TrackMeta>('tracks', hash, {
+        hash,
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        durationSec: duration,
+        size: file.size,
+        mime,
+        coverDataUrl: tags.coverDataUrl,
+        addedBy: existing ? 'both' : 'you',
+        hasLocalBlob: true,
+        partnerHas: existing?.partnerHas ?? false,
+        dedication: existing?.dedication,
+        addedAt: Date.now()
+      });
+    }
+    await refreshTracks();
+    sendCatalog();
+    setStatus(connected ? 'Connected' : 'Imported locally');
   };
 
-  const hashMismatch =
-    Boolean(track?.hash) && Boolean(partnerTrackHash) && track?.hash !== partnerTrackHash;
+  const handleDownloadAll = (missingHashes: string[], totalBytes: number) => {
+    const conn = (navigator as Navigator & { connection?: { type?: string } }).connection;
+    const isWifi = !conn?.type || conn.type === 'wifi';
+    const mb = (totalBytes / 1024 / 1024).toFixed(1);
+    const msg = isWifi
+      ? `Download ${missingHashes.length} song(s) (${mb} MB) from your partner?`
+      : `Not on Wi-Fi (${conn?.type ?? 'cellular'}). Download ${missingHashes.length} song(s) (${mb} MB) anyway?`;
+    if (!window.confirm(msg)) return;
+    downloadQueueRef.current = missingHashes.slice(1);
+    if (missingHashes[0]) void transferRef.current?.requestTrack(missingHashes[0]);
+  };
+
+  const handleSendSecret = async (text: string) => {
+    const localKey = localAesRef.current;
+    if (!localKey) return;
+    const id = randomId();
+    const createdAt = Date.now();
+    const localBox = await encryptText(localKey, text);
+    await idbPut<SecretMessageRecord>('secrets', id, { id, from: 'you', box: localBox, createdAt });
+    await refreshPrivateItems();
+    if (sharedAesRef.current && connected) {
+      const wireBox = await encryptText(sharedAesRef.current, text);
+      sendJson({ type: 'secret', id, box: wireBox, createdAt });
+    }
+  };
+
+  const handleAddMemory = async (date: string, text: string) => {
+    const localKey = localAesRef.current;
+    if (!localKey) return;
+    const id = randomId();
+    const createdAt = Date.now();
+    const localBox = await encryptText(localKey, text);
+    await idbPut<MemoryRecord>('memories', id, { id, date, box: localBox, createdAt });
+    await refreshPrivateItems();
+    if (sharedAesRef.current && connected) {
+      const wireBox = await encryptText(sharedAesRef.current, text);
+      sendJson({ type: 'memory', id, date, box: wireBox, createdAt });
+    }
+  };
+
+  const handleImportSticker = async (file: File, adult: boolean) => {
+    try {
+      const stripped = await stripImageMetadata(file);
+      const id = randomId();
+      const createdAt = Date.now();
+      await idbPut<StickerRecord>('stickers', id, {
+        id,
+        name: file.name,
+        mime: stripped.mime,
+        blob: stripped.blob,
+        adult,
+        from: 'you',
+        createdAt
+      });
+      await refreshPrivateItems();
+      if (connected && sharedAesRef.current && (!adult || (adultLocalRef.current && adultPartnerRef.current))) {
+        const bytes = new Uint8Array(await stripped.blob.arrayBuffer());
+        const wireBox = await encryptBytes(sharedAesRef.current, bytes);
+        sendJson({
+          type: 'sticker',
+          id,
+          name: file.name,
+          mime: stripped.mime,
+          adult,
+          box: wireBox,
+          createdAt
+        });
+      }
+    } catch (e) {
+      setBannerErr(`Sticker import failed: ${String(e)}`);
+    }
+  };
+
+  const deleteForBoth = async (scope: 'secret' | 'memory' | 'sticker', id: string) => {
+    if (scope === 'secret') await idbDelete('secrets', id);
+    else if (scope === 'memory') await idbDelete('memories', id);
+    else await idbDelete('stickers', id);
+    await refreshPrivateItems();
+    sendJson({ type: 'delete-item', scope, id });
+  };
+
+  const rootClass = `app${prefs.dateNight ? ' date-night' : ''}${prefs.calmMode ? ' calm' : ''}`;
+  const badgeClass = connected ? 'ok' : status.toLowerCase().includes('connect') ? 'warn' : 'err';
+
+  void activeEncKey;
+  void bytesToBase64;
+  void base64ToBytes;
+  void idbClear;
 
   return (
-    <main className="app">
-      <h1>CoupleMusic — Stage 1 Sync</h1>
-      <p className="status">Status: {status} | DC: {channelState} | Role: Phone {role}</p>
+    <div className={rootClass}>
+      {pinLocked && (
+        <div className="pin-gate">
+          <div className="card" style={{ width: '100%', maxWidth: 320 }}>
+            <h2>CoupleMusic Locked</h2>
+            <input
+              type="password"
+              inputMode="numeric"
+              placeholder="Enter PIN"
+              value={pinAttempt}
+              onChange={(e) => setPinAttempt(e.target.value)}
+            />
+            {pinErr && <p className="warn-text">{pinErr}</p>}
+            <button
+              onClick={async () => {
+                if (prefs.pinHash && prefs.pinSalt && (await verifyPin(pinAttempt, prefs.pinHash, prefs.pinSalt))) {
+                  setPinLocked(false);
+                  setPinAttempt('');
+                  setPinErr('');
+                } else {
+                  setPinErr('Wrong PIN');
+                }
+              }}
+            >
+              Unlock
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="fx-layer" aria-hidden="true">
+        {!prefs.calmMode &&
+          fxList.map((f) => (
+            <span key={f.id} className="fx-float" style={{ left: `${f.leftPct}%` }}>
+              {f.emoji}
+            </span>
+          ))}
+      </div>
 
       <audio
         ref={audioRef}
         preload="auto"
-        onLoadedMetadata={(e) => {
-          const dur = e.currentTarget.duration || 0;
-          setDurationSec(dur);
-          if (trackRef.current) {
-            sendMsg({ type: 'track', name: trackRef.current.name, hash: trackRef.current.hash, durationSec: dur });
-          }
-        }}
+        onLoadedMetadata={(e) => setDurationSec(e.currentTarget.duration || 0)}
         onTimeUpdate={(e) => {
-          const now = Date.now();
-          const gap = lastTimeUpdateTsRef.current ? now - lastTimeUpdateTsRef.current : 0;
-          lastTimeUpdateTsRef.current = now;
-          if (gap > 2500) pushLog(`timeupdate gap ${Math.round(gap)}ms (${document.visibilityState})`);
           setCurrentSec(e.currentTarget.currentTime);
           checkDrift();
         }}
+        onWaiting={() => {
+          if (connected && syncStateRef.current?.action === 'play') {
+            sendJson({ type: 'buffering', buffering: true });
+          }
+        }}
+        onEnded={() => stepPlaylist('next')}
         onPlay={() => {
           setIsPlaying(true);
-          if (!applyingRemoteRef.current && channelState === 'open' && syncStateRef.current?.action !== 'play') {
+          if (!applyingRemoteRef.current && connected && syncStateRef.current?.action !== 'play') {
             broadcastAction('play');
           }
         }}
         onPause={() => {
           setIsPlaying(false);
-          if (!applyingRemoteRef.current && channelState === 'open' && syncStateRef.current?.action === 'play') {
+          if (!applyingRemoteRef.current && connected && syncStateRef.current?.action === 'play') {
             broadcastAction('pause');
           }
         }}
       />
 
-      <section className="card">
-        <h2>1. Pick the Same Song on Both Phones</h2>
-        <div className="row">
-          <label className="file-btn">
-            Pick MP3 / M4A / FLAC
-            <input
-              type="file"
-              accept="audio/*,.mp3,.m4a,.flac"
-              onChange={(e) => void handlePickFile(e.target.files?.[0])}
-            />
-          </label>
-        </div>
-        {track && (
-          <div className="mono">
-            Local: {track.name} ({(track.size / 1024 / 1024).toFixed(1)} MB)
-            <br />
-            SHA-256: {track.hash.slice(0, 16)}…
-          </div>
-        )}
-        {partnerTrackHash && (
-          <div className="mono">
-            Partner: {partnerTrackName} | {partnerTrackHash.slice(0, 16)}…
-          </div>
-        )}
-        {hashMismatch && <p className="warn">Song mismatch — pick the exact same file on both phones.</p>}
-      </section>
+      <header className="topbar">
+        <span className="brand">💗 CoupleMusic</span>
+        <span className={`badge ${badgeClass}`} onClick={() => setTab('pair')} style={{ cursor: 'pointer' }}>
+          <span className="dot" />
+          {connected ? 'Connected' : status.slice(0, 18)}
+        </span>
+      </header>
 
-      <section className="card">
-        <h2>2. Connect Two Phones (copy-paste)</h2>
-        <div className="row">
-          <button
-            onClick={() => {
-              roleRef.current = 'A';
-              setRole('A');
-              offsetMsRef.current = 0;
-              setOffsetMs(0);
-              void peerRef.current?.createOffer().catch((e) => setStatus(String(e)));
-            }}
-          >
-            Phone A: Create Offer
-          </button>
-          <button
-            className="ghost"
-            onClick={() => {
-              peerRef.current?.close();
-              setStatus('Disconnected');
-            }}
-          >
-            Disconnect
+      {bannerErr && (
+        <div className="banner error row between">
+          <span>{bannerErr}</span>
+          <button className="ghost small" onClick={() => setBannerErr('')}>
+            Dismiss
           </button>
         </div>
+      )}
 
-        {localToken && (
-          <>
-            <textarea readOnly value={localToken} />
-            <div className="row">
-              <button
-                onClick={() => {
-                  void navigator.clipboard.writeText(localToken).then(() => setStatus('Copied code'));
-                }}
-              >
-                Copy My Code
-              </button>
-              <span className="mono">{localToken.length} chars</span>
-            </div>
-          </>
-        )}
-
-        <textarea
-          value={remoteToken}
-          onChange={(e) => setRemoteToken(e.target.value)}
-          placeholder="Paste partner code here"
-        />
-        <div className="row">
-          <button
-            className="ghost"
-            onClick={() => {
-              void navigator.clipboard.readText().then((t) => setRemoteToken(t));
-            }}
-          >
-            Paste
-          </button>
-          <button
-            disabled={!remoteToken.trim()}
-            onClick={() => {
-              roleRef.current = 'B';
-              setRole('B');
-              samplesRef.current = [];
-              void peerRef.current?.acceptOffer(remoteToken).catch((e) => setStatus(String(e)));
-            }}
-          >
-            Phone B: Accept
-          </button>
-          <button
-            disabled={!remoteToken.trim()}
-            onClick={() => {
-              void peerRef.current?.applyAnswer(remoteToken).catch((e) => setStatus(String(e)));
-            }}
-          >
-            Phone A: Connect
-          </button>
-        </div>
-      </section>
-
-      <section className="card">
-        <h2>3. Synced Player</h2>
-        <div className="row">
-          <button disabled={!track} onClick={() => broadcastAction('play')}>
-            Play
-          </button>
-          <button disabled={!track} className="ghost" onClick={() => broadcastAction('pause')}>
-            Pause
-          </button>
-          <button
-            disabled={!track}
-            className="ghost"
-            onClick={() => {
-              if (roleRef.current === 'B') sendPing();
-              checkDrift();
-              pushLog('manual sync check');
-            }}
-          >
-            Sync Now
-          </button>
-        </div>
-        <div className="mono">
-          {formatTime(currentSec)} / {formatTime(durationSec)}
-        </div>
-        <input
-          type="range"
-          min={0}
-          max={durationSec || 1}
-          step={0.1}
-          value={Math.min(currentSec, durationSec || 1)}
-          onChange={(e) => broadcastAction('seek', Number(e.target.value))}
-        />
-        <div className="mono">Bluetooth delay: {manualDelayMs} ms</div>
-        <input
-          type="range"
-          min={-500}
-          max={500}
-          step={10}
-          value={manualDelayMs}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            manualDelayRef.current = v;
-            setManualDelayMs(v);
+      {tab === 'player' && (
+        <PlayerView
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentSec={currentSec}
+          durationSec={durationSec}
+          shuffle={playlist.shuffle}
+          repeat={playlist.repeat}
+          manualDelayMs={prefs.manualDelayMs}
+          rttMs={rttMs}
+          offsetMs={offsetMs}
+          driftMs={driftMs}
+          rate={rate}
+          transfer={transfer}
+          hidePrivateMetadata={hidePrivateMetadata}
+          connected={connected}
+          onPlayPause={() => broadcastAction(isPlaying ? 'pause' : 'play')}
+          onPrev={() => stepPlaylist('prev')}
+          onNext={() => stepPlaylist('next')}
+          onSeek={(s) => broadcastAction('seek', s)}
+          onToggleShuffle={() =>
+            void commitPlaylist({ ...playlist, shuffle: !playlist.shuffle, seq: playlist.seq + 1 })
+          }
+          onCycleRepeat={() => {
+            const next = playlist.repeat === 'off' ? 'all' : playlist.repeat === 'all' ? 'one' : 'off';
+            void commitPlaylist({ ...playlist, repeat: next, seq: playlist.seq + 1 });
+          }}
+          onDelayChange={(ms) => void savePrefs({ ...prefs, manualDelayMs: ms })}
+          onSendEmoji={(emoji) => {
+            spawnFx(emoji, 5);
+            sendJson({ type: 'emoji', emoji });
+          }}
+          onSendGesture={(id) => {
+            triggerGestureVibration(id, prefs.calmMode);
+            spawnFx(
+              { kiss: '💋', hug: '🫂', wink: '😉', 'miss-you': '🥺', thinking: '💭' }[id],
+              6
+            );
+            sendJson({ type: 'gesture', id });
+          }}
+          onSetDedication={(hash, text) => {
+            void (async () => {
+              const meta = await idbGet<TrackMeta>('tracks', hash);
+              if (meta) {
+                await idbPut('tracks', hash, { ...meta, dedication: text });
+                await refreshTracks();
+              }
+              sendJson({ type: 'dedication', hash, text });
+            })();
           }}
         />
-      </section>
+      )}
 
-      <section className="card">
-        <h2>Live Telemetry (lock screen test)</h2>
-        <div className="mono">
-          RTT: {rttMs ?? '-'} ms | Offset: {offsetMs} ms | Drift: {driftMs} ms
-          <br />
-          Rate: {rate}x | Seq: {seq} | Playing: {String(isPlaying)} | Tab: {visibility}
-        </div>
-        <ul className="log">
-          {logs.map((line, i) => (
-            <li key={`${i}-${line}`}>{line}</li>
-          ))}
-        </ul>
-      </section>
-    </main>
+      {tab === 'library' && (
+        <LibraryView
+          tracks={tracks}
+          currentHash={currentHash}
+          connected={connected}
+          transfer={transfer}
+          onImportFiles={(f) => void handleImportFiles(f)}
+          onPlayTrack={(hash) => {
+            setTab('player');
+            void selectAndPlayHash(hash);
+          }}
+          onAddToPlaylist={(hash) => {
+            void commitPlaylist(addToPlaylist(playlistRef.current, hash));
+            setStatus('Added to playlist');
+          }}
+          onDownloadTrack={(hash) => void transferRef.current?.requestTrack(hash)}
+          onDownloadAll={handleDownloadAll}
+        />
+      )}
+
+      {tab === 'playlist' && (
+        <PlaylistView
+          playlist={playlist}
+          tracksByHash={tracksByHash}
+          onSelectIndex={(idx) => {
+            const hash = playlist.trackHashes[idx];
+            if (hash) {
+              setTab('player');
+              void selectAndPlayHash(hash);
+            }
+          }}
+          onMove={(from, to) => void commitPlaylist(moveInPlaylist(playlist, from, to))}
+          onRemove={(idx) => void commitPlaylist(removeFromPlaylist(playlist, idx))}
+          onToggleShuffle={() =>
+            void commitPlaylist({ ...playlist, shuffle: !playlist.shuffle, seq: playlist.seq + 1 })
+          }
+          onCycleRepeat={() => {
+            const next = playlist.repeat === 'off' ? 'all' : playlist.repeat === 'all' ? 'one' : 'off';
+            void commitPlaylist({ ...playlist, repeat: next, seq: playlist.seq + 1 });
+          }}
+        />
+      )}
+
+      {tab === 'fun' && (
+        <FunView
+          connected={connected}
+          paired={paired}
+          giphyKey={prefs.giphyKey}
+          adultLocalOn={adultLocalOn}
+          adultPartnerOn={adultPartnerOn}
+          secrets={secrets}
+          memories={memories}
+          stickers={stickers}
+          onSendEmoji={(emoji) => {
+            spawnFx(emoji, 5);
+            sendJson({ type: 'emoji', emoji });
+          }}
+          onSendGesture={(id) => {
+            triggerGestureVibration(id, prefs.calmMode);
+            spawnFx(
+              { kiss: '💋', hug: '🫂', wink: '😉', 'miss-you': '🥺', thinking: '💭' }[id],
+              6
+            );
+            sendJson({ type: 'gesture', id });
+          }}
+          onSendSecret={(t) => void handleSendSecret(t)}
+          onDeleteSecret={(id) => void deleteForBoth('secret', id)}
+          onAddMemory={(d, t) => void handleAddMemory(d, t)}
+          onDeleteMemory={(id) => void deleteForBoth('memory', id)}
+          onImportSticker={(f, adult) => void handleImportSticker(f, adult)}
+          onDeleteSticker={(id) => void deleteForBoth('sticker', id)}
+          onToggleAdult={(enabled) => {
+            setAdultLocalOn(enabled);
+            sendJson({ type: 'adult-toggle', enabled });
+          }}
+          onSendGiphy={(url, title) => {
+            setLastReceivedGif({ url, title });
+            sendJson({ type: 'giphy', url, title });
+          }}
+          lastReceivedGif={lastReceivedGif}
+        />
+      )}
+
+      {tab === 'pair' && (
+        <PairingPanel
+          role={role}
+          status={status}
+          channelState={channelState}
+          firebaseEnabled={firebaseEnabled}
+          roomCode={roomCode}
+          localToken={localToken}
+          safetyCode={safetyCode}
+          safetyConfirmed={safetyConfirmed}
+          partnerConfirmed={partnerConfirmed}
+          dtlsLocal={dtlsLocal}
+          dtlsRemote={dtlsRemote}
+          paired={paired}
+          onCreateFirebaseRoom={() => void createFirebaseRoom()}
+          onJoinFirebaseRoom={(code) => void joinFirebaseRoom(code)}
+          onCreateManualOffer={() => {
+            roleRef.current = 'A';
+            setRole('A');
+            offsetMsRef.current = 0;
+            setOffsetMs(0);
+            void peerRef.current?.createOffer(false).catch((e) => setBannerErr(String(e)));
+          }}
+          onAcceptManualOffer={(token) => {
+            roleRef.current = 'B';
+            setRole('B');
+            samplesRef.current = [];
+            void peerRef.current?.acceptOffer(token, false).catch((e) => setBannerErr(String(e)));
+          }}
+          onApplyManualAnswer={(token) => {
+            void peerRef.current?.applyAnswer(token, false).catch((e) => setBannerErr(String(e)));
+          }}
+          onConfirmSafety={() => {
+            setSafetyConfirmed(true);
+            sendJson({ type: 'safety-confirm', ok: true });
+          }}
+          onUnpair={() => void performLocalUnpair(true)}
+          onCopy={(text) => {
+            void navigator.clipboard.writeText(text).then(() => setStatus('Copied'));
+          }}
+          onPaste={() => navigator.clipboard.readText().catch(() => '')}
+        />
+      )}
+
+      {tab === 'settings' && (
+        <SettingsView
+          dateNight={prefs.dateNight}
+          calmMode={prefs.calmMode}
+          hasPin={Boolean(prefs.pinHash)}
+          manualDelayMs={prefs.manualDelayMs}
+          firebaseConfig={prefs.firebaseConfig}
+          turnEndpoint={prefs.turnEndpoint}
+          giphyKey={prefs.giphyKey}
+          onDateNight={(dateNight) => void savePrefs({ ...prefs, dateNight })}
+          onCalmMode={(calmMode) => void savePrefs({ ...prefs, calmMode })}
+          onDelayChange={(manualDelayMs) => void savePrefs({ ...prefs, manualDelayMs })}
+          onSetPin={(pin) => {
+            void hashPinWithSalt(pin).then(({ hash, salt }) =>
+              savePrefs({ ...prefs, pinHash: hash, pinSalt: salt })
+            );
+          }}
+          onClearPin={() => void savePrefs({ ...prefs, pinHash: undefined, pinSalt: undefined })}
+          onSaveIntegrations={(firebaseConfig, turnEndpoint, giphyKey) => {
+            void savePrefs({ ...prefs, firebaseConfig, turnEndpoint, giphyKey });
+            setStatus('Settings saved');
+          }}
+          onLockNow={() => setPinLocked(true)}
+        />
+      )}
+
+      <nav className="bottom-nav">
+        {(
+          [
+            ['player', '🎧', 'Player'],
+            ['library', '🎵', 'Library'],
+            ['playlist', '📜', 'Queue'],
+            ['fun', '💗', 'Fun'],
+            ['pair', '🔗', 'Pair'],
+            ['settings', '⚙️', 'More']
+          ] as Array<[Tab, string, string]>
+        ).map(([id, ico, label]) => (
+          <button
+            key={id}
+            className={`nav-btn ${tab === id ? 'active' : ''}`}
+            onClick={() => setTab(id)}
+          >
+            <span className="ico">{ico}</span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
   );
 }

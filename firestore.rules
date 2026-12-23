@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pairing & WebRTC signaling ONLY. No songs, voice, or photos ever stored here.
+    match /rooms/{roomId} {
+      // Allow creating a room if it doesn't exist yet and creator sets peerA = own anon UID.
+      allow create: if request.auth != null
+                    && request.resource.data.peerA == request.auth.uid
+                    && request.resource.data.peerB == null
+                    && request.resource.data.expiresAt is int;
+
+      // Allow reading only by peerA, peerB, or a second device while pairing is still open & unexpired.
+      allow read: if request.auth != null && (
+                    resource.data.peerA == request.auth.uid
+                    || resource.data.peerB == request.auth.uid
+                    || (resource.data.peerB == null && request.time.toMillis() < resource.data.expiresAt)
+                  );
+
+      // Allow peerB to claim the empty slot once (before expiry), or either paired peer to update/clear signaling.
+      // Rejects any 3rd device permanently once both peerA and peerB are set.
+      allow update: if request.auth != null && (
+                      (
+                        resource.data.peerB == null
+                        && request.time.toMillis() < resource.data.expiresAt
+                        && request.resource.data.peerA == resource.data.peerA
+                        && request.resource.data.peerB == request.auth.uid
+                      )
+                      || (
+                        resource.data.peerA == request.auth.uid
+                        && request.resource.data.peerA == resource.data.peerA
+                      )
+                      || (
+                        resource.data.peerB == request.auth.uid
+                        && request.resource.data.peerA == resource.data.peerA
+                        && request.resource.data.peerB == resource.data.peerB
+                      )
+                    );
+
+      // Either paired peer can delete the room on unpair.
+      allow delete: if request.auth != null && (
+                      resource.data.peerA == request.auth.uid
+                      || resource.data.peerB == request.auth.uid
+                    );
+
+      // Signaling subcollection (offer/answer/ICE). Deleted right after DataChannel opens.
+      match /signals/{signalId} {
+        allow read, write, delete: if request.auth != null
+          && (
+            get(/databases/$(database)/documents/rooms/$(roomId)).data.peerA == request.auth.uid
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.peerB == request.auth.uid
+          );
+      }
+    }
+  }
+}

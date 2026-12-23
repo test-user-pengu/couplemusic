@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import type { FirebaseClientConfig } from '../pairing/firebaseSignaling';
+
+interface SettingsViewProps {
+  dateNight: boolean;
+  calmMode: boolean;
+  hasPin: boolean;
+  manualDelayMs: number;
+  firebaseConfig: FirebaseClientConfig;
+  turnEndpoint: string;
+  giphyKey: string;
+  onDateNight: (v: boolean) => void;
+  onCalmMode: (v: boolean) => void;
+  onDelayChange: (ms: number) => void;
+  onSetPin: (pin: string) => void;
+  onClearPin: () => void;
+  onSaveIntegrations: (fb: FirebaseClientConfig, turn: string, giphy: string) => void;
+  onLockNow: () => void;
+}
+
+export function SettingsView(props: SettingsViewProps) {
+  const [pinInput, setPinInput] = useState('');
+  const [apiKey, setApiKey] = useState(props.firebaseConfig.apiKey);
+  const [authDomain, setAuthDomain] = useState(props.firebaseConfig.authDomain);
+  const [projectId, setProjectId] = useState(props.firebaseConfig.projectId);
+  const [appId, setAppId] = useState(props.firebaseConfig.appId);
+  const [turn, setTurn] = useState(props.turnEndpoint);
+  const [giphy, setGiphy] = useState(props.giphyKey);
+
+  return (
+    <>
+      <section className="card">
+        <h2>Display &amp; Audio</h2>
+        <div className="toggle-row">
+          <span>Dimmed date-night mode (soft glow)</span>
+          <input type="checkbox" checked={props.dateNight} onChange={(e) => props.onDateNight(e.target.checked)} />
+        </div>
+        <div className="toggle-row">
+          <span>Calm mode (stop animations &amp; vibration)</span>
+          <input type="checkbox" checked={props.calmMode} onChange={(e) => props.onCalmMode(e.target.checked)} />
+        </div>
+        <div>
+          <div className="mono">Bluetooth earbud delay: {props.manualDelayMs} ms</div>
+          <input
+            type="range"
+            min={-500}
+            max={500}
+            step={10}
+            value={props.manualDelayMs}
+            onChange={(e) => props.onDelayChange(Number(e.target.value))}
+          />
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Optional App PIN Lock (soft UI gate)</h2>
+        <p className="muted">
+          Stored as a salted PBKDF2-SHA256 hash in IndexedDB. Note: websites cannot block OS screenshots or recents thumbnails.
+        </p>
+        <div className="row">
+          <input
+            type="password"
+            inputMode="numeric"
+            placeholder="New 4–8 digit PIN"
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+          />
+          <button
+            className="small"
+            disabled={pinInput.length < 4}
+            onClick={() => {
+              props.onSetPin(pinInput);
+              setPinInput('');
+            }}
+          >
+            {props.hasPin ? 'Change PIN' : 'Enable PIN'}
+          </button>
+        </div>
+        {props.hasPin && (
+          <div className="row">
+            <button className="ghost small" onClick={props.onLockNow}>
+              Lock Now
+            </button>
+            <button className="danger small" onClick={props.onClearPin}>
+              Remove PIN
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Optional Free Integrations (public client keys only)</h2>
+        <p className="muted">
+          Never put private TURN secrets in the app. All fields can stay blank for copy-paste zero-server mode.
+        </p>
+        <h3>Firebase Spark (signaling only)</h3>
+        <input type="text" placeholder="apiKey" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+        <input type="text" placeholder="authDomain" value={authDomain} onChange={(e) => setAuthDomain(e.target.value)} />
+        <input type="text" placeholder="projectId" value={projectId} onChange={(e) => setProjectId(e.target.value)} />
+        <input type="text" placeholder="appId" value={appId} onChange={(e) => setAppId(e.target.value)} />
+        <h3>TURN credential endpoint (short-lived server JSON)</h3>
+        <input
+          type="text"
+          placeholder="https://your-worker.workers.dev/turn"
+          value={turn}
+          onChange={(e) => setTurn(e.target.value)}
+        />
+        <h3>GIPHY public client key (optional, never used for 18+)</h3>
+        <input type="text" placeholder="GIPHY API key" value={giphy} onChange={(e) => setGiphy(e.target.value)} />
+        <button
+          onClick={() =>
+            props.onSaveIntegrations(
+              { apiKey: apiKey.trim(), authDomain: authDomain.trim(), projectId: projectId.trim(), appId: appId.trim() },
+              turn.trim(),
+              giphy.trim()
+            )
+          }
+        >
+          Save Settings
+        </button>
+      </section>
+
+      <section className="card">
+        <h2>What Leaves Your Phones</h2>
+        <p className="mono">
+          • STUN (`stun.l.google.com:19302`): sees your IP address to establish direct P2P.
+          <br />• Optional Firebase Spark (if enabled): anonymous UIDs, ephemeral ECDH public keys, and temporary SDP signaling (deleted after connect). Zero songs/photos/secrets.
+          <br />• Optional TURN relay (if enabled): relays encrypted WebRTC packets when direct P2P fails.
+          <br />• Optional GIPHY (if enabled &amp; you search): search query text only. Never used for 18+.
+          <br />• Everything else (MP3/M4A/FLAC, secret messages, memories, stickers, 18+ items): travels phone-to-phone over WebRTC DTLS + AES-GCM encryption and stays in IndexedDB.
+          <br />• Zero analytics, ads, tracking, or microphone access.
+        </p>
+      </section>
+    </>
+  );
+}
