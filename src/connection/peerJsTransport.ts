@@ -1,4 +1,4 @@
-import { Peer, util, type DataConnection } from 'peerjs';
+import { Peer, type DataConnection } from 'peerjs';
 import { extractSdpFingerprint } from '../security/crypto';
 import { fetchIceServers } from './peerClient';
 
@@ -36,16 +36,9 @@ export interface RoomTransportCallbacks {
 }
 
 async function buildIceConfig(turnEndpoint: string): Promise<RTCConfiguration> {
-  const baseServers = [...(util.defaultConfig.iceServers as RTCIceServer[])];
-  if (turnEndpoint.trim()) {
-    const extra = await fetchIceServers(turnEndpoint);
-    for (const s of extra) {
-      if (!baseServers.some((b) => JSON.stringify(b.urls) === JSON.stringify(s.urls))) {
-        baseServers.push(s);
-      }
-    }
-  }
-  return { iceServers: baseServers };
+  // PeerJS default TURN hosts (eu-0/us-0.turn.peerjs.com) are NXDOMAIN, so use live STUN + user TURN endpoint.
+  const iceServers = await fetchIceServers(turnEndpoint);
+  return { iceServers };
 }
 
 export class PeerJsTransport {
@@ -255,7 +248,7 @@ export class PeerJsTransport {
       if (this.conn === conn && !conn.open) {
         const ice = conn.peerConnection?.iceConnectionState ?? 'unknown';
         this.callbacks.onError(
-          `Direct connection timed out (ICE: ${ice}). Try both phones on same Wi-Fi, or add a custom TURN endpoint in Settings.`
+          `Connection timed out (ICE: ${ice}). Distant mobile networks need a live TURN relay — add your free no-card Metered TURN URL in Settings (see docs/SETUP.md).`
         );
       }
     }, CONNECT_TIMEOUT_MS);
@@ -263,7 +256,9 @@ export class PeerJsTransport {
     conn.on('iceStateChanged', (state) => {
       this.callbacks.onStatus(`Connecting (ICE: ${state})…`);
       if (state === 'failed') {
-        this.callbacks.onError('WebRTC ICE failed (strict network/NAT). Retry or use Wi-Fi / TURN.');
+        this.callbacks.onError(
+          'WebRTC ICE failed across your networks. Add a free no-card Metered TURN URL in Settings (docs/SETUP.md).'
+        );
       }
     });
 

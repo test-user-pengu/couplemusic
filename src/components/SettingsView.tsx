@@ -98,10 +98,13 @@ export function SettingsView(props: SettingsViewProps) {
         <input type="text" placeholder="authDomain" value={authDomain} onChange={(e) => setAuthDomain(e.target.value)} />
         <input type="text" placeholder="projectId" value={projectId} onChange={(e) => setProjectId(e.target.value)} />
         <input type="text" placeholder="appId" value={appId} onChange={(e) => setAppId(e.target.value)} />
-        <h3>TURN credential endpoint (short-lived server JSON)</h3>
+        <h3>TURN credentials URL (required when far apart on mobile data)</h3>
+        <p className="muted">
+          Free no-card option: create a free account at metered.ca and paste your TURN credentials API URL here (returns JSON array of iceServers).
+        </p>
         <input
           type="text"
-          placeholder="https://your-worker.workers.dev/turn"
+          placeholder="https://YOURAPP.metered.live/api/v1/turn/credentials?apiKey=..."
           value={turn}
           onChange={(e) => setTurn(e.target.value)}
         />
@@ -124,7 +127,7 @@ export function SettingsView(props: SettingsViewProps) {
         <h2>What Leaves Your Phones</h2>
         <p className="mono">
           • STUN (`stun.l.google.com:19302`): sees your IP address to establish direct P2P.
-          <br />• Default signaling (`0.peerjs.com`) &amp; built-in PeerJS TURN relays (`eu-0/us-0.turn.peerjs.com`): see temporary room ID, SDP handshake, IP, and encrypted WebRTC packets when relay is needed. Zero readable songs/photos/secrets.
+          <br />• Default signaling (`0.peerjs.com`): sees only temporary room ID, SDP handshake, and IP. Zero songs/photos/secrets.
           <br />• Optional Firebase Spark (if enabled in Settings): replaces PeerJS using your own anon UIDs, ephemeral ECDH keys, and temporary SDP signaling (deleted after connect).
           <br />• Optional TURN relay (if enabled): relays encrypted WebRTC packets when direct P2P fails.
           <br />• Optional GIPHY (if enabled &amp; you search): search query text only. Never used for 18+.

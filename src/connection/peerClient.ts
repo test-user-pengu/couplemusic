@@ -12,9 +12,28 @@ export interface PeerCallbacks {
   onNeedReconnect?: () => void;
 }
 
-const DEFAULT_STUN: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+const DEFAULT_STUN: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' }
+];
 const ICE_GATHER_TIMEOUT_MS = 4500;
 const BUFFER_LOW_THRESHOLD = 256 * 1024;
+
+export function parseIceServersPayload(data: unknown): RTCIceServer[] {
+  if (Array.isArray(data)) {
+    return data.filter((item): item is RTCIceServer => Boolean(item && typeof item === 'object' && 'urls' in item));
+  }
+  if (data && typeof data === 'object') {
+    if ('iceServers' in data && Array.isArray((data as { iceServers?: unknown }).iceServers)) {
+      return parseIceServersPayload((data as { iceServers: unknown[] }).iceServers);
+    }
+    if ('urls' in data) {
+      return [data as RTCIceServer];
+    }
+  }
+  return [];
+}
 
 export async function fetchIceServers(turnEndpoint?: string): Promise<RTCIceServer[]> {
   const servers: RTCIceServer[] = [...DEFAULT_STUN];
@@ -22,13 +41,9 @@ export async function fetchIceServers(turnEndpoint?: string): Promise<RTCIceServ
   try {
     const res = await fetch(turnEndpoint.trim(), { method: 'GET' });
     if (!res.ok) return servers;
-    const data = (await res.json()) as { iceServers?: RTCIceServer[] } | RTCIceServer;
-    if ('iceServers' in data && Array.isArray(data.iceServers)) {
-      return [...servers, ...data.iceServers];
-    }
-    if ('urls' in data) {
-      return [...servers, data];
-    }
+    const data: unknown = await res.json();
+    const extra = parseIceServersPayload(data);
+    if (extra.length > 0) return [...servers, ...extra];
   } catch {
     // Fallback to STUN only.
   }
