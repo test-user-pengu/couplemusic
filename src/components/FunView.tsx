@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BUILTIN_STICKERS,
   FLIRTY_COMBOS,
@@ -121,6 +121,12 @@ export function FunView(props: FunViewProps) {
       setGiphyErr(e instanceof Error ? e.message : String(e));
     }
   };
+
+  useEffect(() => {
+    if (subTab === 'gifs' && props.giphyKey.trim() && giphyResults.length === 0) {
+      void runGiphy('trending', giphyKind);
+    }
+  }, [subTab, props.giphyKey]);
 
   return (
     <>

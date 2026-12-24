@@ -1155,6 +1155,7 @@ export function App() {
           ...DEFAULT_PREFS,
           ...savedPrefs,
           turnEndpoint: savedPrefs.turnEndpoint || DEFAULT_PREFS.turnEndpoint,
+          giphyKey: savedPrefs.giphyKey || DEFAULT_PREFS.giphyKey,
           firebaseConfig: savedPrefs.firebaseConfig ?? DEFAULT_PREFS.firebaseConfig
         };
         setPrefs(merged);
