@@ -1706,7 +1706,7 @@ export function App() {
           channelState={channelState}
           firebaseEnabled={firebaseEnabled}
           roomCode={roomCode}
-          shareUrl={roomCode ? `${window.location.origin}/?join=${roomCode}` : ''}
+          shareUrl={roomCode ? `${window.location.origin}${window.location.pathname}?join=${roomCode}` : ''}
           localToken={localToken}
           safetyCode={safetyCode}
           safetyConfirmed={safetyConfirmed}

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'couple-music-shell-v11';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const CACHE_NAME = 'couple-music-shell-v12';
+const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -20,7 +20,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/index.html', { ignoreSearch: true }))
+      fetch(req).catch(() => caches.match('./index.html', { ignoreSearch: true }))
     );
     return;
   }
