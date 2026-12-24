@@ -29,7 +29,13 @@
   - Encrypted hold-to-reveal secret messages, song dedications, encrypted dated memories.
   - Dimmed date-night mode & calm mode.
   - Private 18+ section: off by default, dual-consent lock (both ON; either turns OFF immediately), encrypted P2P only, IndexedDB only (never gallery/GIPHY/server), hidden Media Session metadata, delete-for-both.
-- **Verified:** `npm.cmd test` 6/6 files, **15/15 tests passed**; `tsc --noEmit && vite build` passed (340ms, 271 kB gzip total incl. Firebase/QR).
+- **Mood, Visualizer & Chat Upgrade:**
+  - Black & pink love theme with 4 switchable presets (`src/fun/themes.ts`: Velvet Rose, Midnight Berry, Sakura Dusk, Starlight Pink) + custom EXIF-stripped background photo with dim slider.
+  - Subtle CSS ambient drift glow + slow-rotating translucent rings (paused in Calm mode).
+  - Heart-shaped audio visualizer (`HeartVisualizer.tsx`) — lock-screen-safe heartbeat pulse by default, optional real `AnalyserNode` frequency bars toggle in Settings.
+  - Main-screen Love Chat (`ChatFlashOverlay.tsx`) — E2E encrypted when paired, flashes on main screen with 5 random cute animations (`bloom`, `slide-heart`, `bounce-pop`, `sparkle-drift`, `tilt-glow`).
+  - Media Session upgraded with `playbackState`, `setPositionState`, and `seekbackward`/`seekforward` + 1-tap `↻ Reconnect` button on topbar.
+- **Verified:** `npm.cmd test` 8/8 files, **19/19 tests passed**; `tsc --noEmit && vite build` passed.
 
 ## Must Test on Real Phones (not yet verified by AI)
 - Wi-Fi + Wi-Fi, Wi-Fi + mobile data, both mobile data (check if TURN is needed).

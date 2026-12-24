@@ -7,6 +7,7 @@ import {
   type IceDiagnostics
 } from './connection/peerJsTransport';
 import { parseP2PMessage, type P2PMessage, type TrackSummary } from './connection/protocol';
+import { ChatFlashOverlay, type FlashChatMessage } from './components/ChatFlashOverlay';
 import { FunView, type DecryptedMemory, type DecryptedSecret, type ViewSticker } from './components/FunView';
 import { LibraryView } from './components/LibraryView';
 import { PlayerView } from './components/PlayerView';
@@ -14,6 +15,7 @@ import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
 import { triggerGestureVibration, type GestureId } from './fun/gestures';
 import { getEnvGiphyKey } from './fun/giphy';
+import { getThemePreset, pickRandomChatAnim, type ThemeId } from './fun/themes';
 import {
   checkStorageAvailable,
   idbClear,
@@ -83,6 +85,9 @@ interface FloatingFx {
 interface StoredPrefs {
   dateNight: boolean;
   calmMode: boolean;
+  themeId: ThemeId;
+  bgDim: number;
+  liveFreqViz: boolean;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
   turnEndpoint: string;
@@ -96,6 +101,9 @@ const ENV_TURN_URL = (import.meta.env.VITE_TURN_URL as string | undefined) ?? ''
 const DEFAULT_PREFS: StoredPrefs = {
   dateNight: false,
   calmMode: false,
+  themeId: 'velvet-rose',
+  bgDim: 0.62,
+  liveFreqViz: false,
   manualDelayMs: 0,
   firebaseConfig: getEnvFirebaseConfig() ?? { apiKey: '', authDomain: '', projectId: '', appId: '' },
   turnEndpoint: ENV_TURN_URL,
@@ -160,6 +168,9 @@ export function App() {
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const manuallyUnpairedRef = useRef(false);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const customBgUrlRef = useRef<string | null>(null);
 
   const [tab, setTab] = useState<Tab>('player');
   const [role, setRole] = useState<PeerRole>('A');
@@ -203,6 +214,10 @@ export function App() {
   const [adultLocalOn, setAdultLocalOn] = useState(false);
   const [adultPartnerOn, setAdultPartnerOn] = useState(false);
   const [lastReceivedGif, setLastReceivedGif] = useState<{ url: string; title: string } | null>(null);
+  const [flashChats, setFlashChats] = useState<FlashChatMessage[]>([]);
+  const [chatHistory, setChatHistory] = useState<FlashChatMessage[]>([]);
+  const [customBgUrl, setCustomBgUrl] = useState<string | null>(null);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
 
   const tracksByHash = useMemo(() => {
     const map = new Map<string, TrackMeta>();
@@ -236,6 +251,66 @@ export function App() {
     adultPartnerRef.current = adultPartnerOn;
     updateMediaSession(currentTrack, adultLocalOn && adultPartnerOn);
   }, [adultLocalOn, adultPartnerOn, currentTrack]);
+
+  const activeTheme = useMemo(() => getThemePreset(prefs.themeId), [prefs.themeId]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--bg', activeTheme.bg);
+    root.style.setProperty('--glow-a', activeTheme.glowA);
+    root.style.setProperty('--glow-b', activeTheme.glowB);
+    root.style.setProperty('--accent', activeTheme.accent);
+    root.style.setProperty('--card', activeTheme.card);
+  }, [activeTheme]);
+
+  useEffect(() => {
+    if (!prefs.liveFreqViz) {
+      setAnalyser(null);
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) return;
+    try {
+      const ctx = audioCtxRef.current ?? new AudioContext();
+      audioCtxRef.current = ctx;
+      if (!mediaSourceRef.current) {
+        mediaSourceRef.current = ctx.createMediaElementSource(audio);
+      }
+      const node = ctx.createAnalyser();
+      node.fftSize = 128;
+      node.smoothingTimeConstant = 0.78;
+      mediaSourceRef.current.disconnect();
+      mediaSourceRef.current.connect(node);
+      node.connect(ctx.destination);
+      setAnalyser(node);
+    } catch {
+      setAnalyser(null);
+    }
+  }, [prefs.liveFreqViz]);
+
+  const showFlashChat = (item: FlashChatMessage) => {
+    setChatHistory((prev) => [item, ...prev].slice(0, 20));
+    setFlashChats((prev) => [item, ...prev].slice(0, 3));
+    window.setTimeout(() => {
+      setFlashChats((prev) => prev.filter((x) => x.id !== item.id));
+    }, 4700);
+  };
+
+  const handleSendChat = async (text: string) => {
+    const item: FlashChatMessage = {
+      id: randomId(),
+      from: 'you',
+      text,
+      anim: pickRandomChatAnim()
+    };
+    showFlashChat(item);
+    if (sharedAesRef.current && isTransportOpen()) {
+      const box = await encryptText(sharedAesRef.current, text);
+      sendJson({ type: 'chat', id: item.id, anim: item.anim, box, createdAt: Date.now() });
+    } else if (isTransportOpen()) {
+      sendJson({ type: 'chat', id: item.id, anim: item.anim, text, createdAt: Date.now() });
+    }
+  };
 
   const activeTransport = () =>
     activeModeRef.current === 'peerjs' ? peerJsRef.current : peerRef.current;
@@ -624,6 +699,21 @@ export function App() {
         setBannerErr(msg.reason);
         setTransfer(null);
         return;
+      case 'chat': {
+        let plain = msg.text ?? '';
+        if (msg.box && sharedAesRef.current) {
+          plain = (await decryptText(sharedAesRef.current, msg.box).catch(() => '')) || '';
+        }
+        if (!plain) return;
+        showFlashChat({
+          id: msg.id,
+          from: 'partner',
+          text: plain,
+          anim: msg.anim ?? pickRandomChatAnim()
+        });
+        spawnFx('💌', 2);
+        return;
+      }
       case 'emoji':
         spawnFx(msg.emoji, 5);
         return;
@@ -1076,6 +1166,13 @@ export function App() {
       await refreshPrivateItems();
       void requestPersistentStorage();
 
+      const savedBg = await idbGet<Blob>('kv', 'customBgBlob');
+      if (savedBg) {
+        const bgUrl = URL.createObjectURL(savedBg);
+        customBgUrlRef.current = bgUrl;
+        setCustomBgUrl(bgUrl);
+      }
+
       // Auto-select saved active track (or first local track) so Player isn't empty on reload.
       const plHash =
         savedPl && savedPl.currentIndex >= 0 ? savedPl.trackHashes[savedPl.currentIndex] : undefined;
@@ -1114,9 +1211,14 @@ export function App() {
       setStatus('Offline — waiting for network');
     };
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && !isTransportOpen() && roomCodeRef.current) {
-        reconnectAttemptRef.current = 0;
-        scheduleAutoReconnect();
+      if (document.visibilityState === 'visible') {
+        if (audioCtxRef.current?.state === 'suspended') {
+          void audioCtxRef.current.resume().catch(() => undefined);
+        }
+        if (!isTransportOpen() && roomCodeRef.current) {
+          reconnectAttemptRef.current = 0;
+          scheduleAutoReconnect();
+        }
       }
     };
     window.addEventListener('online', onOnline);
@@ -1137,6 +1239,7 @@ export function App() {
       unsubRoomRef.current?.();
       signalingRef.current?.stopWatchingSignals();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      if (customBgUrlRef.current) URL.revokeObjectURL(customBgUrlRef.current);
       stickerUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       client.close();
       peerJs.close();
@@ -1150,10 +1253,21 @@ export function App() {
     navigator.mediaSession.setActionHandler('pause', () => broadcastAction('pause'));
     navigator.mediaSession.setActionHandler('previoustrack', () => stepPlaylist('prev'));
     navigator.mediaSession.setActionHandler('nexttrack', () => stepPlaylist('next'));
+    navigator.mediaSession.setActionHandler('seekbackward', (d) => {
+      broadcastAction('seek', Math.max(0, (audioRef.current?.currentTime ?? 0) - (d.seekOffset ?? 10)));
+    });
+    navigator.mediaSession.setActionHandler('seekforward', (d) => {
+      broadcastAction('seek', (audioRef.current?.currentTime ?? 0) + (d.seekOffset ?? 10));
+    });
     navigator.mediaSession.setActionHandler('seekto', (d) => {
       if (typeof d.seekTime === 'number') broadcastAction('seek', d.seekTime);
     });
   }, [currentHash, isPlaying]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+  }, [isPlaying]);
 
   const handleImportFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -1295,7 +1409,23 @@ export function App() {
   void idbClear;
 
   return (
-    <div className={rootClass}>
+    <>
+      <div className={`ambient-bg${prefs.calmMode ? ' calm' : ''}`} aria-hidden="true">
+        {customBgUrl && (
+          <>
+            <div className="ambient-photo" style={{ backgroundImage: `url(${customBgUrl})` }} />
+            <div className="ambient-dim" style={{ opacity: prefs.bgDim }} />
+          </>
+        )}
+        <div className="ambient-wash" />
+        <div className="ambient-ring r1" />
+        <div className="ambient-ring r2" />
+        <div className="ambient-ring r3" />
+      </div>
+
+      <ChatFlashOverlay messages={flashChats} calmMode={prefs.calmMode} />
+
+      <div className={rootClass}>
       {pinLocked && (
         <div className="pin-gate">
           <div className="card" style={{ width: '100%', maxWidth: 320 }}>
@@ -1339,7 +1469,20 @@ export function App() {
         preload="auto"
         onLoadedMetadata={(e) => setDurationSec(e.currentTarget.duration || 0)}
         onTimeUpdate={(e) => {
-          setCurrentSec(e.currentTarget.currentTime);
+          const cur = e.currentTarget.currentTime;
+          const dur = e.currentTarget.duration;
+          setCurrentSec(cur);
+          if ('mediaSession' in navigator && Number.isFinite(dur) && dur > 0 && cur <= dur) {
+            try {
+              navigator.mediaSession.setPositionState({
+                duration: dur,
+                playbackRate: e.currentTarget.playbackRate || 1,
+                position: cur
+              });
+            } catch {
+              // Ignore unsupported state updates.
+            }
+          }
           checkDrift();
         }}
         onPlaying={() => {
@@ -1363,6 +1506,9 @@ export function App() {
         }}
         onEnded={() => stepPlaylist('next')}
         onPlay={() => {
+          if (audioCtxRef.current?.state === 'suspended') {
+            void audioCtxRef.current.resume().catch(() => undefined);
+          }
           setIsPlaying(true);
           if (!applyingRemoteRef.current && connected && syncStateRef.current?.action !== 'play') {
             broadcastAction('play');
@@ -1383,10 +1529,24 @@ export function App() {
 
       <header className="topbar">
         <span className="brand">💗 CoupleMusic</span>
-        <span className={`badge ${badgeClass}`} onClick={() => setTab('pair')} style={{ cursor: 'pointer' }}>
-          <span className="dot" />
-          {connected ? 'Connected' : status.slice(0, 18)}
-        </span>
+        <div className="row" style={{ gap: 6 }}>
+          {!connected && roomCode && (
+            <button
+              className="ghost small"
+              onClick={() => {
+                manuallyUnpairedRef.current = false;
+                reconnectAttemptRef.current = 0;
+                scheduleAutoReconnect();
+              }}
+            >
+              ↻ Reconnect
+            </button>
+          )}
+          <span className={`badge ${badgeClass}`} onClick={() => setTab('pair')} style={{ cursor: 'pointer' }}>
+            <span className="dot" />
+            {connected ? 'Connected' : status.slice(0, 16)}
+          </span>
+        </div>
       </header>
 
       {bannerErr && (
@@ -1414,6 +1574,11 @@ export function App() {
           transfer={transfer}
           hidePrivateMetadata={hidePrivateMetadata}
           connected={connected}
+          calmMode={prefs.calmMode}
+          accentColor={activeTheme.accent}
+          analyser={analyser}
+          chatHistory={chatHistory}
+          onSendChat={(t) => void handleSendChat(t)}
           onPlayPause={() => broadcastAction(isPlaying ? 'pause' : 'play')}
           onPrev={() => stepPlaylist('prev')}
           onNext={() => stepPlaylist('next')}
@@ -1606,6 +1771,10 @@ export function App() {
         <SettingsView
           dateNight={prefs.dateNight}
           calmMode={prefs.calmMode}
+          themeId={prefs.themeId}
+          hasCustomBg={Boolean(customBgUrl)}
+          bgDim={prefs.bgDim}
+          liveFreqViz={prefs.liveFreqViz}
           hasPin={Boolean(prefs.pinHash)}
           manualDelayMs={prefs.manualDelayMs}
           firebaseConfig={prefs.firebaseConfig}
@@ -1613,6 +1782,26 @@ export function App() {
           giphyKey={prefs.giphyKey}
           onDateNight={(dateNight) => void savePrefs({ ...prefs, dateNight })}
           onCalmMode={(calmMode) => void savePrefs({ ...prefs, calmMode })}
+          onThemeChange={(themeId) => void savePrefs({ ...prefs, themeId })}
+          onPickCustomBg={(file) => {
+            void stripImageMetadata(file)
+              .then(async ({ blob }) => {
+                await idbPut('kv', 'customBgBlob', blob);
+                if (customBgUrlRef.current) URL.revokeObjectURL(customBgUrlRef.current);
+                const nextUrl = URL.createObjectURL(blob);
+                customBgUrlRef.current = nextUrl;
+                setCustomBgUrl(nextUrl);
+              })
+              .catch((e) => setBannerErr(`Background image failed: ${String(e)}`));
+          }}
+          onClearCustomBg={() => {
+            void idbDelete('kv', 'customBgBlob');
+            if (customBgUrlRef.current) URL.revokeObjectURL(customBgUrlRef.current);
+            customBgUrlRef.current = null;
+            setCustomBgUrl(null);
+          }}
+          onBgDimChange={(bgDim) => void savePrefs({ ...prefs, bgDim })}
+          onLiveFreqVizChange={(liveFreqViz) => void savePrefs({ ...prefs, liveFreqViz })}
           onDelayChange={(manualDelayMs) => void savePrefs({ ...prefs, manualDelayMs })}
           onSetPin={(pin) => {
             void hashPinWithSalt(pin).then(({ hash, salt }) =>
@@ -1649,6 +1838,7 @@ export function App() {
           </button>
         ))}
       </nav>
-    </div>
+      </div>
+    </>
   );
 }

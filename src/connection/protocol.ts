@@ -1,6 +1,7 @@
 import type { PlaylistState, TrackMeta } from '../library/db';
 import type { EncryptedBox } from '../security/crypto';
 import type { GestureId } from '../fun/gestures';
+import type { ChatAnimId } from '../fun/themes';
 import type { SyncState } from '../sync/syncEngine';
 
 export type TrackSummary = Omit<TrackMeta, 'hasLocalBlob' | 'partnerHas' | 'addedBy'>;
@@ -25,6 +26,7 @@ export type P2PMessage =
   | { type: 'xfer-done'; hash: string }
   | { type: 'xfer-err'; hash: string; reason: string }
   // Couple fun (E2E encrypted where private)
+  | { type: 'chat'; id: string; anim: ChatAnimId; box?: EncryptedBox; text?: string; createdAt: number }
   | { type: 'emoji'; emoji: string }
   | { type: 'gesture'; id: GestureId }
   | { type: 'secret'; id: string; box: EncryptedBox; createdAt: number }

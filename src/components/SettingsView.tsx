@@ -1,9 +1,14 @@
 import { useState } from 'react';
+import { THEME_PRESETS, type ThemeId } from '../fun/themes';
 import type { FirebaseClientConfig } from '../pairing/firebaseSignaling';
 
 interface SettingsViewProps {
   dateNight: boolean;
   calmMode: boolean;
+  themeId: ThemeId;
+  hasCustomBg: boolean;
+  bgDim: number;
+  liveFreqViz: boolean;
   hasPin: boolean;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
@@ -11,6 +16,11 @@ interface SettingsViewProps {
   giphyKey: string;
   onDateNight: (v: boolean) => void;
   onCalmMode: (v: boolean) => void;
+  onThemeChange: (id: ThemeId) => void;
+  onPickCustomBg: (file: File) => void;
+  onClearCustomBg: () => void;
+  onBgDimChange: (v: number) => void;
+  onLiveFreqVizChange: (v: boolean) => void;
   onDelayChange: (ms: number) => void;
   onSetPin: (pin: string) => void;
   onClearPin: () => void;
@@ -30,14 +40,69 @@ export function SettingsView(props: SettingsViewProps) {
   return (
     <>
       <section className="card">
+        <h2>Theme &amp; Background</h2>
+        <div className="swatch-grid">
+          {THEME_PRESETS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`swatch-btn ${props.themeId === t.id ? 'active' : ''}`}
+              style={{
+                background: `radial-gradient(circle at top left, ${t.glowA}, ${t.bg} 78%)`
+              }}
+              onClick={() => props.onThemeChange(t.id)}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <label className="file-btn ghost small">
+            🖼 Choose Background Photo
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) props.onPickCustomBg(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {props.hasCustomBg && (
+            <button className="ghost small" onClick={props.onClearCustomBg}>
+              Reset Background
+            </button>
+          )}
+        </div>
+        {props.hasCustomBg && (
+          <div>
+            <div className="mono">Background darkness: {Math.round(props.bgDim * 100)}%</div>
+            <input
+              type="range"
+              min={0.2}
+              max={0.92}
+              step={0.02}
+              value={props.bgDim}
+              onChange={(e) => props.onBgDimChange(Number(e.target.value))}
+            />
+          </div>
+        )}
+      </section>
+
+      <section className="card">
         <h2>Display &amp; Audio</h2>
         <div className="toggle-row">
-          <span>Dimmed date-night mode (soft glow)</span>
+          <span>Dimmed date-night mode</span>
           <input type="checkbox" checked={props.dateNight} onChange={(e) => props.onDateNight(e.target.checked)} />
         </div>
         <div className="toggle-row">
           <span>Calm mode (stop animations &amp; vibration)</span>
           <input type="checkbox" checked={props.calmMode} onChange={(e) => props.onCalmMode(e.target.checked)} />
+        </div>
+        <div className="toggle-row">
+          <span>Real frequency heart bars (beta — turn OFF if lock-screen pauses)</span>
+          <input type="checkbox" checked={props.liveFreqViz} onChange={(e) => props.onLiveFreqVizChange(e.target.checked)} />
         </div>
         <div>
           <div className="mono">Bluetooth earbud delay: {props.manualDelayMs} ms</div>
@@ -50,6 +115,9 @@ export function SettingsView(props: SettingsViewProps) {
             onChange={(e) => props.onDelayChange(Number(e.target.value))}
           />
         </div>
+        <p className="muted">
+          Lock-screen tip (OnePlus / Motorola): set <strong>Chrome → App info → Battery → Unrestricted</strong> so Android doesn’t stop background playback.
+        </p>
       </section>
 
       <section className="card">

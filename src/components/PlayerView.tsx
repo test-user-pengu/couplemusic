@@ -1,6 +1,9 @@
+import { useState } from 'react';
 import type { TrackMeta } from '../library/db';
 import type { TransferProgress } from '../transfer/transferManager';
 import { GESTURES, QUICK_EMOJIS, type GestureId } from '../fun/gestures';
+import { HeartVisualizer } from './HeartVisualizer';
+import type { FlashChatMessage } from './ChatFlashOverlay';
 
 interface PlayerViewProps {
   track: TrackMeta | null;
@@ -17,6 +20,11 @@ interface PlayerViewProps {
   transfer: TransferProgress | null;
   hidePrivateMetadata: boolean;
   connected: boolean;
+  calmMode: boolean;
+  accentColor: string;
+  analyser: AnalyserNode | null;
+  chatHistory: FlashChatMessage[];
+  onSendChat: (text: string) => void;
   onPlayPause: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -38,13 +46,25 @@ function fmt(sec: number): string {
 export function PlayerView(props: PlayerViewProps) {
   const { track } = props;
   const coverSrc = !props.hidePrivateMetadata ? track?.coverDataUrl : undefined;
+  const [chatInput, setChatInput] = useState('');
+
+  const submitChat = () => {
+    const clean = chatInput.trim();
+    if (!clean) return;
+    props.onSendChat(clean);
+    setChatInput('');
+  };
 
   return (
     <>
       <section className="card">
-        <div className={`cover ${props.isPlaying ? 'pulse' : ''}`}>
-          {coverSrc ? <img src={coverSrc} alt="" /> : <span>🎧</span>}
-        </div>
+        <HeartVisualizer
+          isPlaying={props.isPlaying}
+          calmMode={props.calmMode}
+          analyser={props.analyser}
+          coverSrc={coverSrc}
+          accentColor={props.accentColor}
+        />
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: '1.12rem', fontWeight: 700 }}>
             {track ? (props.hidePrivateMetadata ? 'Private session track' : track.title) : 'No song selected'}
@@ -144,6 +164,34 @@ export function PlayerView(props: PlayerViewProps) {
             >
               💌 {track.dedication ? 'Edit dedication' : 'Dedicate this song'}
             </button>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Love Chat {props.connected ? '' : '(offline)'}</h2>
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input
+            type="text"
+            placeholder="Flash a cute message on both screens…"
+            value={chatInput}
+            maxLength={140}
+            onChange={(e) => setChatInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') submitChat();
+            }}
+          />
+          <button className="small" disabled={!chatInput.trim()} onClick={submitChat}>
+            Send
+          </button>
+        </div>
+        {props.chatHistory.length > 0 && (
+          <div className="chat-history">
+            {props.chatHistory.slice(0, 6).map((m) => (
+              <div key={m.id} className="chat-history-line">
+                <strong>{m.from === 'partner' ? 'Partner' : 'You'}:</strong> {m.text}
+              </div>
+            ))}
           </div>
         )}
       </section>
