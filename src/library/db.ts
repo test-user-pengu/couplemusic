@@ -150,6 +150,16 @@ export async function idbClear(store: StoreName): Promise<void> {
   });
 }
 
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (!navigator.storage?.persist) return false;
+    if (await navigator.storage.persisted?.()) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
 export async function checkStorageAvailable(requiredBytes: number): Promise<{ ok: boolean; freeBytes: number | null }> {
   if (!navigator.storage?.estimate) {
     return { ok: true, freeBytes: null };

@@ -15,11 +15,13 @@ import { SettingsView } from './components/SettingsView';
 import { triggerGestureVibration, type GestureId } from './fun/gestures';
 import { getEnvGiphyKey } from './fun/giphy';
 import {
+  checkStorageAvailable,
   idbClear,
   idbDelete,
   idbGet,
   idbGetAll,
   idbPut,
+  requestPersistentStorage,
   type MemoryRecord,
   type PlaylistState,
   type SecretMessageRecord,
@@ -156,6 +158,8 @@ export function App() {
   const prefsRef = useRef<StoredPrefs>(DEFAULT_PREFS);
   const onlineRef = useRef(navigator.onLine);
   const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const manuallyUnpairedRef = useRef(false);
 
   const [tab, setTab] = useState<Tab>('player');
   const [role, setRole] = useState<PeerRole>('A');
@@ -709,6 +713,12 @@ export function App() {
   };
 
   const performLocalUnpair = async (notify: boolean) => {
+    manuallyUnpairedRef.current = true;
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectAttemptRef.current = 0;
     if (notify) sendJson({ type: 'unpair' });
     unsubRoomRef.current?.();
     unsubRoomRef.current = null;
@@ -727,23 +737,47 @@ export function App() {
     peerPubJwkRef.current = null;
     await idbDelete('kv', 'peerPubKeyJwk');
     await idbDelete('kv', 'roomCode');
+    await idbDelete('kv', 'roomRole');
     peerRef.current?.close();
     peerJsRef.current?.close();
   };
 
   const scheduleAutoReconnect = () => {
-    if (!onlineRef.current || !roomCodeRef.current || !signalingRef.current) return;
+    if (manuallyUnpairedRef.current) return;
+    if (!onlineRef.current || !roomCodeRef.current) return;
+    if (isTransportOpen()) return;
     if (reconnectTimerRef.current !== null) return;
+
+    const attempt = reconnectAttemptRef.current;
+    if (attempt >= 12) {
+      setStatus('Disconnected — tap Join/Create to reconnect');
+      return;
+    }
+    const delayMs = Math.min(15_000, 3_000 * Math.pow(1.4, attempt));
+    reconnectAttemptRef.current = attempt + 1;
+    setStatus(`Reconnecting in ${Math.round(delayMs / 1000)}s…`);
+
     reconnectTimerRef.current = window.setTimeout(() => {
       reconnectTimerRef.current = null;
-      if (!peerRef.current?.isOpen() && roleRef.current === 'A' && roomCodeRef.current) {
-        setStatus('Auto-reconnecting…');
+      if (manuallyUnpairedRef.current || !onlineRef.current || isTransportOpen() || !roomCodeRef.current) {
+        return;
+      }
+      if (activeModeRef.current === 'peerjs' && peerJsRef.current) {
+        const code = roomCodeRef.current;
+        const op =
+          roleRef.current === 'A'
+            ? peerJsRef.current.createRoom(code)
+            : peerJsRef.current.joinRoom(code);
+        void op.catch(() => {
+          scheduleAutoReconnect();
+        });
+      } else if (signalingRef.current && roleRef.current === 'A') {
         void peerRef.current
           ?.createOffer(true)
           .then((sdp) => signalingRef.current?.publishSignal(roomCodeRef.current, 'restart', sdp))
-          .catch(() => setStatus('Reconnect failed — open Pair'));
+          .catch(() => scheduleAutoReconnect());
       }
-    }, 2500);
+    }, delayMs);
   };
 
   const initFirebase = (cfg: FirebaseClientConfig): FirebaseSignaling | null => {
@@ -755,6 +789,8 @@ export function App() {
 
   const createSimpleRoom = async () => {
     try {
+      manuallyUnpairedRef.current = false;
+      reconnectAttemptRef.current = 0;
       setBannerErr('');
       peerRef.current?.close();
       activeModeRef.current = 'peerjs';
@@ -766,6 +802,7 @@ export function App() {
       roomCodeRef.current = code;
       setRoomCode(code);
       await idbPut('kv', 'roomCode', code);
+      await idbPut('kv', 'roomRole', 'A');
       await peerJsRef.current?.createRoom(code);
     } catch (e) {
       setBannerErr(String(e));
@@ -775,6 +812,8 @@ export function App() {
   const joinSimpleRoom = async (code: string) => {
     try {
       const clean = normalizeRoomCode(code);
+      manuallyUnpairedRef.current = false;
+      reconnectAttemptRef.current = 0;
       setBannerErr('');
       peerRef.current?.close();
       activeModeRef.current = 'peerjs';
@@ -784,6 +823,7 @@ export function App() {
       roomCodeRef.current = clean;
       setRoomCode(clean);
       await idbPut('kv', 'roomCode', clean);
+      await idbPut('kv', 'roomRole', 'B');
       await peerJsRef.current?.joinRoom(clean);
     } catch (e) {
       setBannerErr(String(e));
@@ -863,6 +903,11 @@ export function App() {
   // Boot once
   useEffect(() => {
     const onChannelOpen = (localFp: string | null, remoteFp: string | null) => {
+      reconnectAttemptRef.current = 0;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       setBannerErr('');
       setDtlsLocal(localFp);
       setDtlsRemote(remoteFp);
@@ -888,6 +933,8 @@ export function App() {
         setAdultLocalOn(false);
         setAdultPartnerOn(false);
         setStatus('Disconnected — playback paused');
+      }
+      if (!manuallyUnpairedRef.current && roomCodeRef.current) {
         scheduleAutoReconnect();
       }
     };
@@ -1009,6 +1056,11 @@ export function App() {
       }
 
       const savedRoom = await idbGet<string>('kv', 'roomCode');
+      const savedRole = await idbGet<PeerRole>('kv', 'roomRole');
+      if (savedRole === 'A' || savedRole === 'B') {
+        roleRef.current = savedRole;
+        setRole(savedRole);
+      }
       if (savedRoom) {
         roomCodeRef.current = savedRoom;
         setRoomCode(savedRoom);
@@ -1022,6 +1074,18 @@ export function App() {
 
       await refreshTracks();
       await refreshPrivateItems();
+      void requestPersistentStorage();
+
+      // Auto-select saved active track (or first local track) so Player isn't empty on reload.
+      const plHash =
+        savedPl && savedPl.currentIndex >= 0 ? savedPl.trackHashes[savedPl.currentIndex] : undefined;
+      const candidateHash =
+        plHash && tracksRef.current.some((t) => t.hash === plHash && t.hasLocalBlob)
+          ? plHash
+          : tracksRef.current.find((t) => t.hasLocalBlob)?.hash;
+      if (candidateHash) {
+        await loadAudioBlobForTrack(candidateHash);
+      }
 
       // Auto-join when opening a shared invite link (?join=XXXXXX)
       const params = new URLSearchParams(window.location.search);
@@ -1042,14 +1106,22 @@ export function App() {
 
     const onOnline = () => {
       onlineRef.current = true;
+      reconnectAttemptRef.current = 0;
       scheduleAutoReconnect();
     };
     const onOffline = () => {
       onlineRef.current = false;
       setStatus('Offline — waiting for network');
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !isTransportOpen() && roomCodeRef.current) {
+        reconnectAttemptRef.current = 0;
+        scheduleAutoReconnect();
+      }
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisible);
 
     const interval = window.setInterval(() => {
       if (roleRef.current === 'B' && isTransportOpen()) sendPing();
@@ -1059,6 +1131,7 @@ export function App() {
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisible);
       window.clearInterval(interval);
       clearScheduledStart();
       unsubRoomRef.current?.();
@@ -1086,34 +1159,50 @@ export function App() {
     if (!files || files.length === 0) return;
     setBannerErr('');
     setStatus(`Importing ${files.length} file(s)…`);
-    for (const file of Array.from(files)) {
-      const buf = await file.arrayBuffer();
-      const hash = await hashSha256Hex(buf);
-      const existing = await idbGet<TrackMeta>('tracks', hash);
-      if (existing?.hasLocalBlob) continue; // SHA-256 duplicate merge
-      const tags = parseId3v2(buf, file.name);
-      const duration = await probeAudioDuration(file);
-      const mime = file.type || 'audio/mpeg';
-      await idbPut('audioBlobs', hash, new Blob([buf], { type: mime }));
-      await idbPut<TrackMeta>('tracks', hash, {
-        hash,
-        title: tags.title,
-        artist: tags.artist,
-        album: tags.album,
-        durationSec: duration,
-        size: file.size,
-        mime,
-        coverDataUrl: tags.coverDataUrl,
-        addedBy: existing ? 'both' : 'you',
-        hasLocalBlob: true,
-        partnerHas: existing?.partnerHas ?? false,
-        dedication: existing?.dedication,
-        addedAt: Date.now()
-      });
+    try {
+      await requestPersistentStorage();
+      let imported = 0;
+      for (const file of Array.from(files)) {
+        const space = await checkStorageAvailable(file.size);
+        if (!space.ok) {
+          setBannerErr(`Low browser storage — could not save "${file.name}". Free space and retry.`);
+          continue;
+        }
+        const buf = await file.arrayBuffer();
+        const hash = await hashSha256Hex(buf);
+        const existing = await idbGet<TrackMeta>('tracks', hash);
+        if (existing?.hasLocalBlob) continue; // SHA-256 duplicate merge
+        const tags = parseId3v2(buf, file.name);
+        const duration = await probeAudioDuration(file);
+        const mime = file.type || 'audio/mpeg';
+        await idbPut('audioBlobs', hash, new Blob([buf], { type: mime }));
+        await idbPut<TrackMeta>('tracks', hash, {
+          hash,
+          title: tags.title,
+          artist: tags.artist,
+          album: tags.album,
+          durationSec: duration,
+          size: file.size,
+          mime,
+          coverDataUrl: tags.coverDataUrl,
+          addedBy: existing ? 'both' : 'you',
+          hasLocalBlob: true,
+          partnerHas: existing?.partnerHas ?? false,
+          dedication: existing?.dedication,
+          addedAt: Date.now()
+        });
+        imported += 1;
+      }
+      await refreshTracks();
+      if (!currentHashRef.current) {
+        const firstLocal = tracksRef.current.find((t) => t.hasLocalBlob);
+        if (firstLocal) await loadAudioBlobForTrack(firstLocal.hash);
+      }
+      sendCatalog();
+      setStatus(connected ? `Connected · imported ${imported}` : `Saved ${imported} song(s) locally`);
+    } catch (e) {
+      setBannerErr(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    await refreshTracks();
-    sendCatalog();
-    setStatus(connected ? 'Connected' : 'Imported locally');
   };
 
   const handleDownloadAll = (missingHashes: string[], totalBytes: number) => {

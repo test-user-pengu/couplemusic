@@ -58,6 +58,7 @@ export function unpackChunkFrame(buf: ArrayBuffer): { hashHex: string; chunkInde
 export class TransferManager {
   private activeRecv = new Map<string, PartialTransfer>();
   private sending = new Set<string>();
+  private recvQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly getPeer: () => BinaryTransport | null,
@@ -120,7 +121,12 @@ export class TransferManager {
     }
   }
 
-  async handleMeta(hash: string, totalSize: number, chunkSize: number, mime: string): Promise<void> {
+  handleMeta(hash: string, totalSize: number, chunkSize: number, mime: string): Promise<void> {
+    this.recvQueue = this.recvQueue.then(() => this.handleMetaInternal(hash, totalSize, chunkSize, mime));
+    return this.recvQueue;
+  }
+
+  private async handleMetaInternal(hash: string, totalSize: number, chunkSize: number, mime: string): Promise<void> {
     const space = await checkStorageAvailable(totalSize);
     if (!space.ok) {
       this.onError(hash, 'Low browser storage. Free up space and retry.');
@@ -134,7 +140,12 @@ export class TransferManager {
     await idbPut('transfers', hash, next);
   }
 
-  async handleChunk(buf: ArrayBuffer): Promise<void> {
+  handleChunk(buf: ArrayBuffer): Promise<void> {
+    this.recvQueue = this.recvQueue.then(() => this.handleChunkInternal(buf));
+    return this.recvQueue;
+  }
+
+  private async handleChunkInternal(buf: ArrayBuffer): Promise<void> {
     const frame = unpackChunkFrame(buf);
     if (!frame) return;
     const meta = this.activeRecv.get(frame.hashHex) ?? (await idbGet<PartialTransfer>('transfers', frame.hashHex));
@@ -160,7 +171,12 @@ export class TransferManager {
     }
   }
 
-  async handleDone(hash: string): Promise<void> {
+  handleDone(hash: string): Promise<void> {
+    this.recvQueue = this.recvQueue.then(() => this.handleDoneInternal(hash));
+    return this.recvQueue;
+  }
+
+  private async handleDoneInternal(hash: string): Promise<void> {
     const meta = this.activeRecv.get(hash) ?? (await idbGet<PartialTransfer>('transfers', hash));
     if (!meta) return;
     const totalChunks = Math.ceil(meta.totalSize / meta.chunkSize);

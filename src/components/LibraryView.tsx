@@ -56,6 +56,12 @@ export function LibraryView(props: LibraryViewProps) {
         onChange={(e) => setQuery(e.target.value)}
       />
 
+      {window.location.hostname.endsWith('.lhr.life') && (
+        <p className="warn-text">
+          Temp preview URL: each new tunnel link has separate browser storage. Push to GitHub/Cloudflare Pages so your library stays permanently.
+        </p>
+      )}
+
       {missing.length > 0 && (
         <div className="row between">
           <span className="muted">
