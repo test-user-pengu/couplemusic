@@ -727,6 +727,81 @@ input[type='range'] {
   border-radius: 8px;
 }
 
+.segmented-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.chip-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.chip {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--card-soft);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.chip.active {
+  background: var(--accent);
+  color: #1a0610;
+  border-color: var(--accent);
+}
+
+.wa-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.wa-sticker-cell {
+  position: relative;
+  aspect-ratio: 1;
+  background: rgba(18, 8, 19, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.wa-sticker-cell:active {
+  transform: scale(0.93);
+  border-color: var(--accent);
+}
+
+.wa-sticker-cell img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.wa-del-btn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 0.65rem;
+  background: var(--danger);
+  color: #1b0509;
+}
+
 .toggle-row {
   display: flex;
   justify-content: space-between;

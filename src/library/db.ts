@@ -44,6 +44,7 @@ export interface MemoryRecord {
 export interface StickerRecord {
   id: string;
   name: string;
+  pack?: string;
   mime: string;
   blob: Blob;
   adult: boolean;

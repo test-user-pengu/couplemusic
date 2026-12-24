@@ -17,6 +17,7 @@ import { playMessageChime } from './fun/chime';
 import { triggerGestureVibration, type GestureId } from './fun/gestures';
 import { getEnvGiphyKey } from './fun/giphy';
 import { getThemePreset, pickRandomChatAnim, type ThemeId } from './fun/themes';
+import { unpackStickerArchive } from './fun/wastickers';
 import {
   checkStorageAvailable,
   idbClear,
@@ -390,7 +391,15 @@ export function App() {
     for (const s of rawStickers.sort((a, b) => b.createdAt - a.createdAt)) {
       const url = URL.createObjectURL(s.blob);
       stickerUrlsRef.current.push(url);
-      viewStickers.push({ id: s.id, name: s.name, mime: s.mime, url, adult: s.adult, from: s.from });
+      viewStickers.push({
+        id: s.id,
+        name: s.name,
+        pack: s.pack || (s.adult ? 'Private' : 'Custom'),
+        mime: s.mime,
+        url,
+        adult: s.adult,
+        from: s.from
+      });
     }
     setStickers(viewStickers);
   };
@@ -782,6 +791,7 @@ export function App() {
         await idbPut<StickerRecord>('stickers', msg.id, {
           id: msg.id,
           name: msg.name,
+          pack: msg.pack,
           mime: msg.mime,
           blob,
           adult: msg.adult,
@@ -792,8 +802,32 @@ export function App() {
         spawnFx(msg.adult ? '🔥' : '✨', 3);
         return;
       }
+      case 'sticker-flash': {
+        if (msg.adult && !(adultLocalRef.current && adultPartnerRef.current)) return;
+        const rec = await idbGet<StickerRecord>('stickers', msg.id);
+        if (!rec) return;
+        const url = URL.createObjectURL(rec.blob);
+        showFlashChat({
+          id: randomId(),
+          from: 'partner',
+          text: '',
+          imageUrl: url,
+          anim: pickRandomChatAnim()
+        });
+        window.setTimeout(() => URL.revokeObjectURL(url), 5200);
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      }
       case 'giphy':
         setLastReceivedGif({ url: msg.url, title: msg.title });
+        showFlashChat({
+          id: randomId(),
+          from: 'partner',
+          text: '',
+          imageUrl: msg.url,
+          anim: pickRandomChatAnim()
+        });
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
         spawnFx('🎁', 3);
         return;
       case 'adult-toggle':
@@ -1366,36 +1400,118 @@ export function App() {
     }
   };
 
-  const handleImportSticker = async (file: File, adult: boolean) => {
-    try {
-      const stripped = await stripImageMetadata(file);
-      const id = randomId();
-      const createdAt = Date.now();
-      await idbPut<StickerRecord>('stickers', id, {
+  const saveAndSendSticker = async (
+    name: string,
+    pack: string,
+    mime: string,
+    blob: Blob,
+    adult: boolean,
+    syncNow: boolean
+  ) => {
+    const id = randomId();
+    const createdAt = Date.now();
+    await idbPut<StickerRecord>('stickers', id, {
+      id,
+      name,
+      pack,
+      mime,
+      blob,
+      adult,
+      from: 'you',
+      createdAt
+    });
+    if (
+      syncNow &&
+      isTransportOpen() &&
+      sharedAesRef.current &&
+      (!adult || (adultLocalRef.current && adultPartnerRef.current))
+    ) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const wireBox = await encryptBytes(sharedAesRef.current, bytes);
+      sendJson({
+        type: 'sticker',
         id,
-        name: file.name,
-        mime: stripped.mime,
-        blob: stripped.blob,
+        name,
+        pack,
+        mime,
         adult,
-        from: 'you',
+        box: wireBox,
         createdAt
       });
+    }
+  };
+
+  const handleImportStickers = async (files: FileList, adult: boolean) => {
+    try {
+      const arr = Array.from(files);
+      for (const file of arr) {
+        const isRawWebp = file.type === 'image/webp' || /\.webp$/i.test(file.name);
+        const stripped = isRawWebp ? { blob: file, mime: 'image/webp' } : await stripImageMetadata(file);
+        await saveAndSendSticker(
+          file.name.replace(/\.[^.]+$/, ''),
+          adult ? 'Private' : 'Custom',
+          stripped.mime,
+          stripped.blob,
+          adult,
+          arr.length <= 5
+        );
+      }
       await refreshPrivateItems();
-      if (connected && sharedAesRef.current && (!adult || (adultLocalRef.current && adultPartnerRef.current))) {
-        const bytes = new Uint8Array(await stripped.blob.arrayBuffer());
+      setStatus(`Imported ${arr.length} sticker(s)`);
+    } catch (e) {
+      setBannerErr(`Sticker import failed: ${String(e)}`);
+    }
+  };
+
+  const handleImportPack = async (file: File, adult: boolean) => {
+    try {
+      setStatus('Unpacking sticker pack locally…');
+      const unpacked = await unpackStickerArchive(file, file.name);
+      if (unpacked.items.length === 0) {
+        setBannerErr('No sticker images (.webp/.png/.gif/.jpg) found inside that pack.');
+        return;
+      }
+      for (const item of unpacked.items) {
+        await saveAndSendSticker(item.name, unpacked.packName, item.mime, item.blob, adult, false);
+      }
+      await refreshPrivateItems();
+      setStatus(`Imported pack “${unpacked.packName}” (${unpacked.items.length} stickers)`);
+    } catch (e) {
+      setBannerErr(`Pack import failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleTapSticker = async (sticker: ViewSticker) => {
+    showFlashChat({
+      id: randomId(),
+      from: 'you',
+      text: '',
+      imageUrl: sticker.url,
+      anim: pickRandomChatAnim()
+    });
+    if (!isTransportOpen() || !sharedAesRef.current) return;
+    if (sticker.adult && !(adultLocalRef.current && adultPartnerRef.current)) return;
+
+    try {
+      const rec = await idbGet<StickerRecord>('stickers', sticker.id);
+      if (!rec) return;
+      if (rec.blob.size <= 120 * 1024) {
+        const bytes = new Uint8Array(await rec.blob.arrayBuffer());
         const wireBox = await encryptBytes(sharedAesRef.current, bytes);
         sendJson({
           type: 'sticker',
-          id,
-          name: file.name,
-          mime: stripped.mime,
-          adult,
+          id: rec.id,
+          name: rec.name,
+          pack: rec.pack,
+          mime: rec.mime,
+          adult: rec.adult,
           box: wireBox,
-          createdAt
+          createdAt: rec.createdAt
         });
       }
+      sendJson({ type: 'sticker-flash', id: rec.id, adult: rec.adult });
     } catch (e) {
-      setBannerErr(`Sticker import failed: ${String(e)}`);
+      setBannerErr(`Could not send sticker: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -1696,7 +1812,9 @@ export function App() {
           onDeleteSecret={(id) => void deleteForBoth('secret', id)}
           onAddMemory={(d, t) => void handleAddMemory(d, t)}
           onDeleteMemory={(id) => void deleteForBoth('memory', id)}
-          onImportSticker={(f, adult) => void handleImportSticker(f, adult)}
+          onImportStickers={(files, adult) => void handleImportStickers(files, adult)}
+          onImportPack={(file, adult) => void handleImportPack(file, adult)}
+          onTapSticker={(st) => void handleTapSticker(st)}
           onDeleteSticker={(id) => void deleteForBoth('sticker', id)}
           onToggleAdult={(enabled) => {
             setAdultLocalOn(enabled);
@@ -1704,6 +1822,13 @@ export function App() {
           }}
           onSendGiphy={(url, title) => {
             setLastReceivedGif({ url, title });
+            showFlashChat({
+              id: randomId(),
+              from: 'you',
+              text: '',
+              imageUrl: url,
+              anim: pickRandomChatAnim()
+            });
             sendJson({ type: 'giphy', url, title });
           }}
           lastReceivedGif={lastReceivedGif}

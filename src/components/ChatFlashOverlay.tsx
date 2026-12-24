@@ -5,6 +5,7 @@ export interface FlashChatMessage {
   from: 'you' | 'partner';
   text: string;
   anim: ChatAnimId;
+  imageUrl?: string;
 }
 
 interface ChatFlashOverlayProps {
@@ -24,7 +25,14 @@ export function ChatFlashOverlay({ messages, calmMode }: ChatFlashOverlayProps) 
           }`}
         >
           <span className="chat-flash-tag">{m.from === 'partner' ? '💗 Partner' : 'You'}</span>
-          <span className="chat-flash-text">{m.text}</span>
+          {m.imageUrl && (
+            <img
+              src={m.imageUrl}
+              alt=""
+              style={{ maxWidth: 132, maxHeight: 132, objectFit: 'contain', borderRadius: 10, margin: '2px auto' }}
+            />
+          )}
+          {m.text && <span className="chat-flash-text">{m.text}</span>}
         </div>
       ))}
     </div>

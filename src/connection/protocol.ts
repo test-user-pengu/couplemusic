@@ -31,7 +31,8 @@ export type P2PMessage =
   | { type: 'gesture'; id: GestureId }
   | { type: 'secret'; id: string; box: EncryptedBox; createdAt: number }
   | { type: 'memory'; id: string; date: string; box: EncryptedBox; createdAt: number }
-  | { type: 'sticker'; id: string; name: string; mime: string; adult: boolean; box: EncryptedBox; createdAt: number }
+  | { type: 'sticker'; id: string; name: string; pack?: string; mime: string; adult: boolean; box: EncryptedBox; createdAt: number }
+  | { type: 'sticker-flash'; id: string; adult: boolean }
   | { type: 'giphy'; url: string; title: string }
   // Private 18+ dual consent + remote delete
   | { type: 'adult-toggle'; enabled: boolean }
