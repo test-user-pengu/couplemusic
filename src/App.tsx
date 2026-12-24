@@ -13,6 +13,7 @@ import { LibraryView } from './components/LibraryView';
 import { PlayerView } from './components/PlayerView';
 import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
+import { playMessageChime } from './fun/chime';
 import { triggerGestureVibration, type GestureId } from './fun/gestures';
 import { getEnvGiphyKey } from './fun/giphy';
 import { getThemePreset, pickRandomChatAnim, type ThemeId } from './fun/themes';
@@ -88,6 +89,7 @@ interface StoredPrefs {
   themeId: ThemeId;
   bgDim: number;
   liveFreqViz: boolean;
+  msgChime: boolean;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
   turnEndpoint: string;
@@ -104,6 +106,7 @@ const DEFAULT_PREFS: StoredPrefs = {
   themeId: 'velvet-rose',
   bgDim: 0.62,
   liveFreqViz: false,
+  msgChime: true,
   manualDelayMs: 0,
   firebaseConfig: getEnvFirebaseConfig() ?? { apiKey: '', authDomain: '', projectId: '', appId: '' },
   turnEndpoint: ENV_TURN_URL,
@@ -711,6 +714,7 @@ export function App() {
           text: plain,
           anim: msg.anim ?? pickRandomChatAnim()
         });
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
         spawnFx('💌', 2);
         return;
       }
@@ -719,6 +723,7 @@ export function App() {
         return;
       case 'gesture': {
         triggerGestureVibration(msg.id, calmRef.current);
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
         const map: Record<GestureId, string> = {
           kiss: '💋',
           hug: '🫂',
@@ -743,6 +748,7 @@ export function App() {
           createdAt: msg.createdAt
         });
         await refreshPrivateItems();
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
         spawnFx('💌', 3);
         return;
       }
@@ -1775,6 +1781,7 @@ export function App() {
           hasCustomBg={Boolean(customBgUrl)}
           bgDim={prefs.bgDim}
           liveFreqViz={prefs.liveFreqViz}
+          msgChime={prefs.msgChime}
           hasPin={Boolean(prefs.pinHash)}
           manualDelayMs={prefs.manualDelayMs}
           firebaseConfig={prefs.firebaseConfig}
@@ -1802,6 +1809,7 @@ export function App() {
           }}
           onBgDimChange={(bgDim) => void savePrefs({ ...prefs, bgDim })}
           onLiveFreqVizChange={(liveFreqViz) => void savePrefs({ ...prefs, liveFreqViz })}
+          onMsgChimeChange={(msgChime) => void savePrefs({ ...prefs, msgChime })}
           onDelayChange={(manualDelayMs) => void savePrefs({ ...prefs, manualDelayMs })}
           onSetPin={(pin) => {
             void hashPinWithSalt(pin).then(({ hash, salt }) =>

@@ -9,6 +9,7 @@ interface SettingsViewProps {
   hasCustomBg: boolean;
   bgDim: number;
   liveFreqViz: boolean;
+  msgChime: boolean;
   hasPin: boolean;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
@@ -21,6 +22,7 @@ interface SettingsViewProps {
   onClearCustomBg: () => void;
   onBgDimChange: (v: number) => void;
   onLiveFreqVizChange: (v: boolean) => void;
+  onMsgChimeChange: (v: boolean) => void;
   onDelayChange: (ms: number) => void;
   onSetPin: (pin: string) => void;
   onClearPin: () => void;
@@ -99,6 +101,10 @@ export function SettingsView(props: SettingsViewProps) {
         <div className="toggle-row">
           <span>Calm mode (stop animations &amp; vibration)</span>
           <input type="checkbox" checked={props.calmMode} onChange={(e) => props.onCalmMode(e.target.checked)} />
+        </div>
+        <div className="toggle-row">
+          <span>Message chime sound (incoming notes &amp; secrets)</span>
+          <input type="checkbox" checked={props.msgChime} onChange={(e) => props.onMsgChimeChange(e.target.checked)} />
         </div>
         <div className="toggle-row">
           <span>Real frequency heart bars (beta — turn OFF if lock-screen pauses)</span>
