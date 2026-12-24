@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { TrackMeta } from '../library/db';
+import { fuzzySearchTracks } from '../library/search';
 import type { TransferProgress } from '../transfer/transferManager';
+
+const PAGE_SIZE = 120;
 
 interface LibraryViewProps {
   tracks: TrackMeta[];
@@ -9,6 +12,7 @@ interface LibraryViewProps {
   transfer: TransferProgress | null;
   onImportFiles: (files: FileList | null) => void;
   onPlayTrack: (hash: string) => void;
+  onPlayNext: (hash: string) => void;
   onAddToPlaylist: (hash: string) => void;
   onDownloadTrack: (hash: string) => void;
   onDownloadAll: (missingHashes: string[], totalBytes: number) => void;
@@ -16,18 +20,14 @@ interface LibraryViewProps {
 
 export function LibraryView(props: LibraryViewProps) {
   const [query, setQuery] = useState('');
-  const q = query.trim().toLowerCase();
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
 
-  const filtered = props.tracks.filter((t) => {
-    if (!q) return true;
-    return (
-      t.title.toLowerCase().includes(q) ||
-      t.artist.toLowerCase().includes(q) ||
-      t.album.toLowerCase().includes(q) ||
-      t.addedBy.toLowerCase().includes(q)
-    );
-  });
+  const filtered = useMemo(
+    () => fuzzySearchTracks(props.tracks, query),
+    [props.tracks, query]
+  );
 
+  const shown = filtered.slice(0, visibleLimit);
   const missing = props.tracks.filter((t) => !t.hasLocalBlob && t.partnerHas);
   const missingBytes = missing.reduce((sum, t) => sum + t.size, 0);
 
@@ -49,16 +49,30 @@ export function LibraryView(props: LibraryViewProps) {
         </label>
       </div>
 
-      <input
-        type="text"
-        placeholder="Search title, artist, album, who added…"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <input
+          type="text"
+          placeholder="Search song, artist, album (typos & partial OK)…"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setVisibleLimit(PAGE_SIZE);
+          }}
+        />
+        {query && (
+          <button className="ghost small" onClick={() => setQuery('')} title="Clear search">
+            ✕
+          </button>
+        )}
+      </div>
+
+      {query.trim() && (
+        <span className="mono">{filtered.length} match(es) for “{query.trim()}”</span>
+      )}
 
       {window.location.hostname.endsWith('.lhr.life') && (
         <p className="warn-text">
-          Temp preview URL: each new tunnel link has separate browser storage. Push to GitHub/Cloudflare Pages so your library stays permanently.
+          Temp preview URL: each new tunnel link has separate browser storage. Use the permanent GitHub Pages URL so your library stays saved.
         </p>
       )}
 
@@ -89,55 +103,78 @@ export function LibraryView(props: LibraryViewProps) {
       )}
 
       {filtered.length === 0 ? (
-        <p className="muted">No songs yet. Import MP3, M4A, or FLAC files — duplicates merge by SHA-256.</p>
+        <p className="muted">
+          {query.trim()
+            ? 'No matching songs found — try fewer letters.'
+            : 'No songs yet. Import MP3, M4A, or FLAC files — duplicates merge by SHA-256.'}
+        </p>
       ) : (
-        filtered.map((t) => {
-          const unavailable = !t.hasLocalBlob && !props.connected;
-          return (
-            <div
-              key={t.hash}
-              className={`track-item ${t.hash === props.currentHash ? 'active' : ''}`}
-            >
-              <div className="track-thumb">
-                {t.coverDataUrl ? <img src={t.coverDataUrl} alt="" /> : '🎵'}
-              </div>
-              <div className="track-meta">
-                <div className="track-title">{t.title}</div>
-                <div className="track-sub">
-                  {t.artist} · {t.addedBy} · {(t.size / 1024 / 1024).toFixed(1)} MB ·{' '}
-                  {t.hasLocalBlob ? 'Ready' : unavailable ? 'Unavailable (offline)' : 'On partner'}
+        <>
+          {shown.map((t) => {
+            const unavailable = !t.hasLocalBlob && !props.connected;
+            return (
+              <div
+                key={t.hash}
+                className={`track-item ${t.hash === props.currentHash ? 'active' : ''}`}
+              >
+                <div className="track-thumb">
+                  {t.coverDataUrl ? <img src={t.coverDataUrl} alt="" /> : '🎵'}
                 </div>
-              </div>
-              <div className="row" style={{ gap: 4 }}>
-                {!t.hasLocalBlob && t.partnerHas && (
+                <div className="track-meta">
+                  <div className="track-title">{t.title}</div>
+                  <div className="track-sub">
+                    {t.artist} · {t.addedBy} · {(t.size / 1024 / 1024).toFixed(1)} MB ·{' '}
+                    {t.hasLocalBlob ? 'Ready' : unavailable ? 'Unavailable (offline)' : 'On partner'}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 4 }}>
+                  {!t.hasLocalBlob && t.partnerHas && (
+                    <button
+                      className="ghost small"
+                      disabled={!props.connected}
+                      onClick={() => props.onDownloadTrack(t.hash)}
+                      title="Download from partner"
+                    >
+                      ⬇
+                    </button>
+                  )}
                   <button
                     className="ghost small"
-                    disabled={!props.connected}
-                    onClick={() => props.onDownloadTrack(t.hash)}
-                    title="Download from partner"
+                    disabled={unavailable}
+                    onClick={() => props.onPlayNext(t.hash)}
+                    title="Play next"
                   >
-                    ⬇
+                    ⏭
                   </button>
-                )}
-                <button
-                  className="ghost small"
-                  disabled={unavailable}
-                  onClick={() => props.onAddToPlaylist(t.hash)}
-                  title="Add to playlist"
-                >
-                  ＋
-                </button>
-                <button
-                  className="small"
-                  disabled={unavailable}
-                  onClick={() => props.onPlayTrack(t.hash)}
-                >
-                  ▶
-                </button>
+                  <button
+                    className="ghost small"
+                    disabled={unavailable}
+                    onClick={() => props.onAddToPlaylist(t.hash)}
+                    title="Add to queue"
+                  >
+                    ＋
+                  </button>
+                  <button
+                    className="small"
+                    disabled={unavailable}
+                    onClick={() => props.onPlayTrack(t.hash)}
+                    title="Play now"
+                  >
+                    ▶
+                  </button>
+                </div>
               </div>
-            </div>
-          );
-        })
+            );
+          })}
+          {filtered.length > visibleLimit && (
+            <button
+              className="ghost small"
+              onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+            >
+              Show more ({filtered.length - visibleLimit} remaining)
+            </button>
+          )}
+        </>
       )}
     </section>
   );

@@ -37,6 +37,7 @@ import {
   emptyPlaylist,
   moveInPlaylist,
   nextPlaylistIndex,
+  playNextInPlaylist,
   prevPlaylistIndex,
   removeFromPlaylist
 } from './library/playlist';
@@ -1633,9 +1634,13 @@ export function App() {
             setTab('player');
             void selectAndPlayHash(hash);
           }}
+          onPlayNext={(hash) => {
+            void commitPlaylist(playNextInPlaylist(playlistRef.current, hash));
+            setStatus('Playing next');
+          }}
           onAddToPlaylist={(hash) => {
             void commitPlaylist(addToPlaylist(playlistRef.current, hash));
-            setStatus('Added to playlist');
+            setStatus('Added to queue');
           }}
           onDownloadTrack={(hash) => void transferRef.current?.requestTrack(hash)}
           onDownloadAll={handleDownloadAll}

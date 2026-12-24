@@ -4,6 +4,7 @@ import {
   emptyPlaylist,
   moveInPlaylist,
   nextPlaylistIndex,
+  playNextInPlaylist,
   prevPlaylistIndex,
   removeFromPlaylist
 } from './playlist';
@@ -32,5 +33,15 @@ describe('playlist', () => {
     expect(nextPlaylistIndex({ ...pl, repeat: 'one' })).toBe(2);
     expect(nextPlaylistIndex({ ...pl, shuffle: true }, 0.9)).not.toBe(2);
     expect(prevPlaylistIndex({ ...pl, currentIndex: 0, repeat: 'all' })).toBe(2);
+  });
+
+  it('inserts track immediately after currentIndex on playNextInPlaylist', () => {
+    let pl = emptyPlaylist();
+    pl = playNextInPlaylist(pl, 'x');
+    expect(pl.trackHashes).toEqual(['x']);
+    expect(pl.currentIndex).toBe(0);
+    pl = addToPlaylist(pl, 'y');
+    pl = playNextInPlaylist(pl, 'z');
+    expect(pl.trackHashes).toEqual(['x', 'z', 'y']);
   });
 });

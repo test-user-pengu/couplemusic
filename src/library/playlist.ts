@@ -25,6 +25,22 @@ export function addToPlaylist(pl: PlaylistState, hash: string, now = Date.now())
   };
 }
 
+/**
+ * Inserts a track immediately after the currently playing song (Play Next).
+ */
+export function playNextInPlaylist(pl: PlaylistState, hash: string, now = Date.now()): PlaylistState {
+  const insertAt = pl.trackHashes.length === 0 ? 0 : Math.max(0, pl.currentIndex + 1);
+  const next = [...pl.trackHashes];
+  next.splice(insertAt, 0, hash);
+  return {
+    ...pl,
+    trackHashes: next,
+    currentIndex: pl.currentIndex < 0 ? 0 : pl.currentIndex,
+    updatedAt: now,
+    seq: pl.seq + 1
+  };
+}
+
 export function removeFromPlaylist(pl: PlaylistState, index: number, now = Date.now()): PlaylistState {
   if (index < 0 || index >= pl.trackHashes.length) return pl;
   const next = pl.trackHashes.filter((_, i) => i !== index);
