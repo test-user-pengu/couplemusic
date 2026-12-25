@@ -586,7 +586,7 @@ export function App() {
     const effectiveAction: SyncAction = action === 'seek' && wasPlaying ? 'play' : action;
     const positionSec = posSec ?? audio?.currentTime ?? 0;
     const targetSharedTimeMs =
-      effectiveAction === 'play' ? sharedNow() + SCHEDULE_LEAD_MS : sharedNow();
+      action === 'play' ? sharedNow() + SCHEDULE_LEAD_MS : sharedNow();
     const state: SyncState = {
       seq: nextSeq,
       sender: roleRef.current,
@@ -2007,6 +2007,31 @@ export function App() {
           onAddToPlaylist={(hash) => {
             void commitPlaylist(addToPlaylist(playlistRef.current, hash));
             setStatus('Added to queue');
+          }}
+          onDeleteTrack={(hash) => {
+            void (async () => {
+              await idbDelete('audioBlobs', hash);
+              await idbDelete('tracks', hash);
+              const pl = playlistRef.current;
+              const filtered = pl.trackHashes.filter((h) => h !== hash);
+              if (filtered.length !== pl.trackHashes.length) {
+                const nextIdx = filtered.length === 0 ? -1 : Math.min(pl.currentIndex, filtered.length - 1);
+                await commitPlaylist({ ...pl, trackHashes: filtered, currentIndex: nextIdx, seq: pl.seq + 1 });
+              }
+              if (currentHashRef.current === hash) {
+                audioRef.current?.pause();
+                if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+                audioUrlRef.current = null;
+                if (audioRef.current) audioRef.current.src = '';
+                currentHashRef.current = null;
+                setCurrentHash(null);
+                setIsPlaying(false);
+                setCurrentSec(0);
+                setDurationSec(0);
+              }
+              await refreshTracks();
+              setStatus('Deleted song from library');
+            })();
           }}
           onDownloadTrack={(hash) => void transferRef.current?.requestTrack(hash)}
           onDownloadAll={handleDownloadAll}

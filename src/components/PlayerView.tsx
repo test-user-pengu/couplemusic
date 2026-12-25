@@ -49,6 +49,16 @@ export function PlayerView(props: PlayerViewProps) {
   const { track } = props;
   const coverSrc = !props.hidePrivateMetadata ? track?.coverDataUrl : undefined;
   const [chatInput, setChatInput] = useState('');
+  const [dragSec, setDragSec] = useState<number | null>(null);
+
+  const displaySec = dragSec ?? props.currentSec;
+
+  const commitSeek = () => {
+    if (dragSec === null) return;
+    const target = dragSec;
+    setDragSec(null);
+    props.onSeek(target);
+  };
 
   const submitChat = () => {
     const clean = chatInput.trim();
@@ -102,35 +112,55 @@ export function PlayerView(props: PlayerViewProps) {
             min={0}
             max={props.durationSec || 1}
             step={0.1}
-            value={Math.min(props.currentSec, props.durationSec || 1)}
+            value={Math.min(displaySec, props.durationSec || 1)}
             disabled={!track}
-            onChange={(e) => props.onSeek(Number(e.target.value))}
+            onChange={(e) => setDragSec(Number(e.target.value))}
+            onPointerUp={commitSeek}
+            onTouchEnd={commitSeek}
+            onMouseUp={commitSeek}
+            onKeyUp={commitSeek}
           />
           <div className="row between mono">
-            <span>{fmt(props.currentSec)}</span>
+            <span>{fmt(displaySec)}</span>
             <span>{fmt(props.durationSec)}</span>
           </div>
         </div>
 
-        <div className="row between" style={{ justifyContent: 'center' }}>
+        <div className="row between" style={{ justifyContent: 'center', gap: 6 }}>
           <button
-            className={props.shuffle ? 'small' : 'ghost small'}
+            className={props.shuffle ? 'small tap-btn' : 'ghost small tap-btn'}
             onClick={props.onToggleShuffle}
             title="Shuffle"
           >
             🔀
           </button>
-          <button className="ghost" onClick={props.onPrev} disabled={!track}>
+          <button className="ghost small tap-btn" onClick={props.onPrev} disabled={!track} title="Previous">
             ⏮
           </button>
-          <button onClick={props.onPlayPause} disabled={!track} style={{ padding: '12px 24px', fontSize: '1.05rem' }}>
-            {props.isPlaying ? '⏸ Pause' : '▶ Play'}
+          <button
+            className="ghost small tap-btn"
+            onClick={() => props.onSeek(Math.max(0, props.currentSec - 5))}
+            disabled={!track}
+            title="Back 5 seconds"
+          >
+            -5s
           </button>
-          <button className="ghost" onClick={props.onNext} disabled={!track}>
+          <button onClick={props.onPlayPause} disabled={!track} className="tap-btn" style={{ padding: '11px 18px', fontSize: '0.98rem' }}>
+            {props.isPlaying ? '⏸' : '▶'}
+          </button>
+          <button
+            className="ghost small tap-btn"
+            onClick={() => props.onSeek(Math.min(props.durationSec || 0, props.currentSec + 5))}
+            disabled={!track}
+            title="Forward 5 seconds"
+          >
+            +5s
+          </button>
+          <button className="ghost small tap-btn" onClick={props.onNext} disabled={!track} title="Next">
             ⏭
           </button>
           <button
-            className={props.repeat !== 'off' ? 'small' : 'ghost small'}
+            className={props.repeat !== 'off' ? 'small tap-btn' : 'ghost small tap-btn'}
             onClick={props.onCycleRepeat}
             title="Repeat"
           >

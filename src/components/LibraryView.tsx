@@ -15,6 +15,7 @@ interface LibraryViewProps {
   onPlayTrack: (hash: string) => void;
   onPlayNext: (hash: string) => void;
   onAddToPlaylist: (hash: string) => void;
+  onDeleteTrack: (hash: string) => void;
   onDownloadTrack: (hash: string) => void;
   onDownloadAll: (missingHashes: string[], totalBytes: number) => void;
 }
@@ -22,6 +23,7 @@ interface LibraryViewProps {
 export function LibraryView(props: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [manageMode, setManageMode] = useState(false);
   const [flashBtn, setFlashBtn] = useState<string | null>(null);
   const [toast, setToast] = useState('');
 
@@ -46,19 +48,29 @@ export function LibraryView(props: LibraryViewProps) {
     <section className="card">
       <div className="row between">
         <h2>Shared Library ({props.tracks.length})</h2>
-        <label className="file-btn small">
-          + Import Songs
-          <input
-            type="file"
-            multiple
-            accept="audio/*,.mp3,.m4a,.flac"
-            onChange={(e) => {
-              const selected = e.target.files ? Array.from(e.target.files) : [];
-              e.target.value = '';
-              if (selected.length > 0) props.onImportFiles(selected);
-            }}
-          />
-        </label>
+        <div className="row" style={{ gap: 6 }}>
+          {props.tracks.length > 0 && (
+            <button
+              className={manageMode ? 'small tap-btn' : 'ghost small tap-btn'}
+              onClick={() => setManageMode((v) => !v)}
+            >
+              {manageMode ? 'Done' : 'Manage'}
+            </button>
+          )}
+          <label className="file-btn small">
+            + Import Songs
+            <input
+              type="file"
+              multiple
+              accept="audio/*,.mp3,.m4a,.flac"
+              onChange={(e) => {
+                const selected = e.target.files ? Array.from(e.target.files) : [];
+                e.target.value = '';
+                if (selected.length > 0) props.onImportFiles(selected);
+              }}
+            />
+          </label>
+        </div>
       </div>
 
       <div className="row" style={{ flexWrap: 'nowrap' }}>
@@ -144,49 +156,66 @@ export function LibraryView(props: LibraryViewProps) {
                   </div>
                 </div>
                 <div className="row" style={{ gap: 4 }}>
-                  {!t.hasLocalBlob && t.partnerHas && (
+                  {manageMode ? (
                     <button
-                      className="ghost small"
-                      disabled={!props.connected}
-                      onClick={() => props.onDownloadTrack(t.hash)}
-                      title="Download from partner"
+                      className="danger small tap-btn"
+                      onClick={() => {
+                        if (window.confirm(`Delete "${t.title}" from this device’s library?`)) {
+                          props.onDeleteTrack(t.hash);
+                          triggerBtnFeedback(`del:${t.hash}`, '🗑 Deleted from library');
+                        }
+                      }}
+                      title="Delete song"
                     >
-                      ⬇
+                      🗑
                     </button>
+                  ) : (
+                    <>
+                      {!t.hasLocalBlob && t.partnerHas && (
+                        <button
+                          className="ghost small"
+                          disabled={!props.connected}
+                          onClick={() => props.onDownloadTrack(t.hash)}
+                          title="Download from partner"
+                        >
+                          ⬇
+                        </button>
+                      )}
+                      <button
+                        className={`ghost small tap-btn ${flashBtn === `next:${t.hash}` ? 'tapped' : ''}`}
+                        disabled={unavailable}
+                        onClick={() => {
+                          props.onPlayNext(t.hash);
+                          triggerBtnFeedback(`next:${t.hash}`, `⏭ Playing next: ${t.title.slice(0, 22)}`);
+                        }}
+                        title="Play next"
+                      >
+                        {flashBtn === `next:${t.hash}` ? '✓' : '⏭'}
+                      </button>
+                      <button
+                        className={`ghost small tap-btn ${flashBtn === `queue:${t.hash}` ? 'tapped' : ''}`}
+                        disabled={unavailable}
+                        onClick={() => {
+                          props.onAddToPlaylist(t.hash);
+                          triggerBtnFeedback(`queue:${t.hash}`, `＋ Added to queue: ${t.title.slice(0, 22)}`);
+                        }}
+                        title="Add to queue"
+                      >
+                        {flashBtn === `queue:${t.hash}` ? '✓' : '＋'}
+                      </button>
+                      <button
+                        className="small tap-btn"
+                        disabled={unavailable}
+                        onClick={() => {
+                          triggerBtnFeedback(`play:${t.hash}`, `▶ ${t.title.slice(0, 22)}`);
+                          props.onPlayTrack(t.hash);
+                        }}
+                        title="Play now"
+                      >
+                        ▶
+                      </button>
+                    </>
                   )}
-                  <button
-                    className={`ghost small tap-btn ${flashBtn === `next:${t.hash}` ? 'tapped' : ''}`}
-                    disabled={unavailable}
-                    onClick={() => {
-                      props.onPlayNext(t.hash);
-                      triggerBtnFeedback(`next:${t.hash}`, `⏭ Playing next: ${t.title.slice(0, 22)}`);
-                    }}
-                    title="Play next"
-                  >
-                    {flashBtn === `next:${t.hash}` ? '✓' : '⏭'}
-                  </button>
-                  <button
-                    className={`ghost small tap-btn ${flashBtn === `queue:${t.hash}` ? 'tapped' : ''}`}
-                    disabled={unavailable}
-                    onClick={() => {
-                      props.onAddToPlaylist(t.hash);
-                      triggerBtnFeedback(`queue:${t.hash}`, `＋ Added to queue: ${t.title.slice(0, 22)}`);
-                    }}
-                    title="Add to queue"
-                  >
-                    {flashBtn === `queue:${t.hash}` ? '✓' : '＋'}
-                  </button>
-                  <button
-                    className="small tap-btn"
-                    disabled={unavailable}
-                    onClick={() => {
-                      triggerBtnFeedback(`play:${t.hash}`, `▶ ${t.title.slice(0, 22)}`);
-                      props.onPlayTrack(t.hash);
-                    }}
-                    title="Play now"
-                  >
-                    ▶
-                  </button>
                 </div>
               </div>
             );
