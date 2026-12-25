@@ -111,3 +111,111 @@ export const THIS_OR_THAT: ThisOrThatQuestion[] = [
   { id: 6, a: 'Matching outfits 👕', b: 'Stealing my hoodie 🧥' },
   { id: 7, a: 'Spontaneous trip ✈️', b: 'Planned getaway 🗺️' }
 ];
+
+// --- Connect 4 (7 cols x 6 rows) ---
+export const C4_COLS = 7;
+export const C4_ROWS = 6;
+
+export interface C4State {
+  board: TttMark[]; // length 42, row-major (row 0 = top)
+  turn: 'A' | 'B';
+  winner: 'A' | 'B' | 'draw' | null;
+  scoreA: number;
+  scoreB: number;
+}
+
+export function initialC4State(): C4State {
+  return {
+    board: Array<TttMark>(C4_COLS * C4_ROWS).fill(null),
+    turn: 'A',
+    winner: null,
+    scoreA: 0,
+    scoreB: 0
+  };
+}
+
+export function checkC4Winner(board: TttMark[]): 'A' | 'B' | 'draw' | null {
+  const at = (r: number, c: number) => board[r * C4_COLS + c];
+  const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  for (let r = 0; r < C4_ROWS; r += 1) {
+    for (let c = 0; c < C4_COLS; c += 1) {
+      const cell = at(r, c);
+      if (!cell) continue;
+      for (const [dr, dc] of dirs) {
+        let ok = true;
+        for (let k = 1; k < 4; k += 1) {
+          const nr = r + dr * k;
+          const nc = c + dc * k;
+          if (nr < 0 || nr >= C4_ROWS || nc < 0 || nc >= C4_COLS || at(nr, nc) !== cell) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) return cell;
+      }
+    }
+  }
+  return board.every(Boolean) ? 'draw' : null;
+}
+
+export function dropC4Disc(state: C4State, col: number, player: 'A' | 'B'): C4State {
+  if (state.winner || state.turn !== player || col < 0 || col >= C4_COLS) return state;
+  let targetRow = -1;
+  for (let r = C4_ROWS - 1; r >= 0; r -= 1) {
+    if (!state.board[r * C4_COLS + col]) {
+      targetRow = r;
+      break;
+    }
+  }
+  if (targetRow < 0) return state;
+  const board = [...state.board];
+  board[targetRow * C4_COLS + col] = player;
+  const winner = checkC4Winner(board);
+  return {
+    board,
+    turn: player === 'A' ? 'B' : 'A',
+    winner,
+    scoreA: state.scoreA + (winner === 'A' ? 1 : 0),
+    scoreB: state.scoreB + (winner === 'B' ? 1 : 0)
+  };
+}
+
+// --- Memory Match (6 pairs = 12 cards, compact for phones) ---
+export interface MemoryGameState {
+  cards: string[];
+  matched: number[];
+  flipped: number[];
+  turn: 'A' | 'B';
+  scoreA: number;
+  scoreB: number;
+}
+
+const MEMORY_SYMBOLS = ['💗', '🌙', '🌹', '🎧', '✨', '💋'];
+
+export function initialMemoryGame(rand: () => number = Math.random): MemoryGameState {
+  const deck = [...MEMORY_SYMBOLS, ...MEMORY_SYMBOLS];
+  for (let i = deck.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return { cards: deck, matched: [], flipped: [], turn: 'A', scoreA: 0, scoreB: 0 };
+}
+
+// --- Who's More Likely To ---
+export const MOST_LIKELY_PROMPTS = [
+  'Who falls asleep first during a movie?',
+  'Who steals the blanket at night?',
+  'Who says "I love you" first after a silly fight?',
+  'Who takes longer to get ready for a date?',
+  'Who cries faster during an emotional scene?',
+  'Who picks the better late-night snack?',
+  'Who texts "miss you" randomly more often?',
+  'Who laughs at their own joke before finishing it?'
+];
+
+// --- Guess the Doodle prompts ---
+export const DOODLE_WORDS = [
+  'Heart', 'Moon', 'Coffee', 'Sunset', 'Guitar', 'Pizza',
+  'Umbrella', 'Ring', 'Ice Cream', 'Star', 'Rose', 'Cat',
+  'Crown', 'Butterfly', 'Boat', 'Headphones'
+];

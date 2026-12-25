@@ -1,17 +1,22 @@
 import { useState } from 'react';
 import type { PeerRole } from '../connection/peerClient';
 import {
+  C4_COLS,
   DARES_ADULT,
   DARES_SFW,
+  MOST_LIKELY_PROMPTS,
   resolveRps,
   THIS_OR_THAT,
   TRUTHS_ADULT,
   TRUTHS_SFW,
+  type C4State,
+  type MemoryGameState,
   type RpsChoice,
   type TttState
 } from '../games/gameLogic';
+import { DoodleGame, type DoodleSegment } from './DoodleGame';
 
-type GameKind = 'ttt' | 'rps' | 'tod' | 'tot';
+type GameKind = 'ttt' | 'c4' | 'doodle' | 'memory' | 'rps' | 'tod' | 'tot' | 'likely';
 
 export interface TodCard {
   kind: 'Truth' | 'Dare';
@@ -24,6 +29,8 @@ export interface GamesPanelProps {
   connected: boolean;
   adultUnlocked: boolean;
   ttt: TttState;
+  c4: C4State;
+  memory: MemoryGameState;
   rpsMyPick: RpsChoice | null;
   rpsPartnerPick: RpsChoice | null;
   rpsScore: { a: number; b: number };
@@ -32,13 +39,31 @@ export interface GamesPanelProps {
   totMyPick: 'a' | 'b' | null;
   totPartnerPick: 'a' | 'b' | null;
   totMatches: number;
+  likelyIdx: number;
+  likelyMyPick: 'A' | 'B' | null;
+  likelyPartnerPick: 'A' | 'B' | null;
+  doodleWord: string;
+  doodleIsDrawer: boolean;
+  doodleLastGuess: { text: string; correct: boolean } | null;
+  doodleIncomingSeg: DoodleSegment | null;
+  doodleClearTick: number;
   onTttMove: (index: number) => void;
   onTttReset: () => void;
+  onC4Drop: (col: number) => void;
+  onC4Reset: () => void;
+  onMemoryFlip: (idx: number) => void;
+  onMemoryReset: () => void;
   onRpsPick: (choice: RpsChoice) => void;
   onRpsReset: () => void;
   onTodDraw: (card: TodCard) => void;
   onTotPick: (pick: 'a' | 'b') => void;
   onTotNext: () => void;
+  onLikelyPick: (pick: 'A' | 'B') => void;
+  onLikelyNext: () => void;
+  onDoodleSeg: (seg: DoodleSegment) => void;
+  onDoodleClear: () => void;
+  onDoodleStart: (word: string) => void;
+  onDoodleGuess: (guess: string) => void;
 }
 
 const RPS_EMOJI: Record<RpsChoice, string> = {
@@ -51,6 +76,8 @@ export function GamesPanel(props: GamesPanelProps) {
   const [game, setGame] = useState<GameKind>('ttt');
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
+  const isC4Turn = props.c4.turn === props.role && !props.c4.winner;
+  const isMemTurn = props.memory.turn === props.role && props.memory.matched.length < props.memory.cards.length;
 
   const rpsRevealed = Boolean(props.rpsMyPick && props.rpsPartnerPick);
   const rpsWinner = rpsRevealed
@@ -62,6 +89,9 @@ export function GamesPanel(props: GamesPanelProps) {
 
   const totQ = THIS_OR_THAT[props.totIdx % THIS_OR_THAT.length];
   const totRevealed = Boolean(props.totMyPick && props.totPartnerPick);
+
+  const likelyPrompt = MOST_LIKELY_PROMPTS[props.likelyIdx % MOST_LIKELY_PROMPTS.length];
+  const likelyRevealed = Boolean(props.likelyMyPick && props.likelyPartnerPick);
 
   const drawTod = (kind: 'Truth' | 'Dare', spicy: boolean) => {
     const pool =
@@ -79,17 +109,21 @@ export function GamesPanel(props: GamesPanelProps) {
   return (
     <section className="card">
       <div className="row between">
-        <h2>Mini Games</h2>
-        <span className="mono">{props.connected ? 'Live sync' : 'Solo preview (connect to play)'}</span>
+        <h2>Couple Games (8)</h2>
+        <span className="mono">{props.connected ? 'Live sync' : 'Solo preview'}</span>
       </div>
 
       <div className="chip-row">
         {(
           [
             ['ttt', 'Tic Tac Toe'],
+            ['c4', 'Connect 4'],
+            ['doodle', 'Doodle'],
+            ['memory', 'Memory'],
             ['rps', 'RPS'],
-            ['tod', 'Truth or Dare'],
-            ['tot', 'This or That']
+            ['tod', 'Truth/Dare'],
+            ['tot', 'This/That'],
+            ['likely', 'Most Likely']
           ] as Array<[GameKind, string]>
         ).map(([id, label]) => (
           <button
@@ -133,6 +167,89 @@ export function GamesPanel(props: GamesPanelProps) {
           </div>
           <button className="ghost small" onClick={props.onTttReset}>
             New Round
+          </button>
+        </>
+      )}
+
+      {game === 'c4' && (
+        <>
+          <div className="row between">
+            <span className="muted">
+              {props.c4.winner === 'draw'
+                ? 'Draw!'
+                : props.c4.winner
+                  ? props.c4.winner === props.role
+                    ? 'You won! 🎉'
+                    : 'Partner won! 💗'
+                  : isC4Turn
+                    ? `Your turn (${props.role === 'A' ? '💗' : '⭐'}) — tap column`
+                    : 'Partner’s turn…'}
+            </span>
+            <span className="mono">💗 {props.c4.scoreA} – {props.c4.scoreB} ⭐</span>
+          </div>
+          <div className="c4-grid">
+            {props.c4.board.map((cell, i) => {
+              const col = i % C4_COLS;
+              return (
+                <button
+                  key={i}
+                  className={`c4-cell ${cell === 'A' ? 'disc-a' : cell === 'B' ? 'disc-b' : ''}`}
+                  disabled={!isC4Turn}
+                  onClick={() => props.onC4Drop(col)}
+                  aria-label={`Column ${col + 1}`}
+                />
+              );
+            })}
+          </div>
+          <button className="ghost small" onClick={props.onC4Reset}>
+            New Round
+          </button>
+        </>
+      )}
+
+      {game === 'doodle' && (
+        <DoodleGame
+          secretWord={props.doodleWord}
+          isDrawer={props.doodleIsDrawer}
+          lastGuess={props.doodleLastGuess}
+          incomingSeg={props.doodleIncomingSeg}
+          clearTick={props.doodleClearTick}
+          onSendSegment={props.onDoodleSeg}
+          onClear={props.onDoodleClear}
+          onStartRound={props.onDoodleStart}
+          onSubmitGuess={props.onDoodleGuess}
+        />
+      )}
+
+      {game === 'memory' && (
+        <>
+          <div className="row between">
+            <span className="muted">
+              {props.memory.matched.length === props.memory.cards.length
+                ? 'All matched! 🎉'
+                : isMemTurn
+                  ? 'Your turn — flip 2 cards'
+                  : 'Partner’s turn…'}
+            </span>
+            <span className="mono">A {props.memory.scoreA} – {props.memory.scoreB} B</span>
+          </div>
+          <div className="mem-grid">
+            {props.memory.cards.map((sym, i) => {
+              const isOpen = props.memory.matched.includes(i) || props.memory.flipped.includes(i);
+              return (
+                <button
+                  key={i}
+                  className={`mem-cell ${isOpen ? 'open' : ''}`}
+                  disabled={isOpen || !isMemTurn || props.memory.flipped.length >= 2}
+                  onClick={() => props.onMemoryFlip(i)}
+                >
+                  {isOpen ? sym : '💌'}
+                </button>
+              );
+            })}
+          </div>
+          <button className="ghost small" onClick={props.onMemoryReset}>
+            Shuffle New Deck
           </button>
         </>
       )}
@@ -250,6 +367,44 @@ export function GamesPanel(props: GamesPanelProps) {
           </div>
           <button className="ghost small" onClick={props.onTotNext}>
             Next Question →
+          </button>
+        </>
+      )}
+
+      {game === 'likely' && (
+        <>
+          <div className="safety-box" style={{ fontSize: '0.94rem', fontFamily: 'inherit', letterSpacing: 0 }}>
+            {likelyPrompt}
+          </div>
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <button
+              style={{ flex: 1 }}
+              className={props.likelyMyPick === 'A' ? '' : 'ghost'}
+              onClick={() => props.onLikelyPick('A')}
+            >
+              {props.role === 'A' ? 'Me 🙋' : 'Partner 💗'}
+            </button>
+            <button
+              style={{ flex: 1 }}
+              className={props.likelyMyPick === 'B' ? '' : 'ghost'}
+              onClick={() => props.onLikelyPick('B')}
+            >
+              {props.role === 'B' ? 'Me 🙋' : 'Partner 💗'}
+            </button>
+          </div>
+          <p className="muted" style={{ textAlign: 'center' }}>
+            {likelyRevealed
+              ? props.likelyMyPick === props.likelyPartnerPick
+                ? `💞 You both agree: ${props.likelyMyPick === props.role ? 'You!' : 'Partner!'}`
+                : 'You voted differently! 😂'
+              : props.likelyMyPick
+                ? 'Vote locked — waiting for partner…'
+                : props.likelyPartnerPick
+                  ? 'Partner voted! Your turn…'
+                  : 'Vote secretly!'}
+          </p>
+          <button className="ghost small" onClick={props.onLikelyNext}>
+            Next Prompt →
           </button>
         </>
       )}

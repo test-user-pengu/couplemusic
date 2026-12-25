@@ -772,6 +772,72 @@ input[type='range'] {
   opacity: 0.92;
 }
 
+.c4-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  background: rgba(18, 8, 19, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px;
+}
+
+.c4-cell {
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 50%;
+  background: #281529;
+  border: 1px solid rgba(255, 130, 180, 0.16);
+}
+
+.c4-cell.disc-a {
+  background: radial-gradient(circle at 35% 35%, #ff9ec4, #e6397c);
+  box-shadow: 0 0 10px rgba(255, 92, 147, 0.5);
+}
+
+.c4-cell.disc-b {
+  background: radial-gradient(circle at 35% 35%, #ffe699, #f4a200);
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.45);
+}
+
+.c4-cell:disabled {
+  opacity: 0.96;
+}
+
+.mem-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.mem-cell {
+  aspect-ratio: 1;
+  padding: 0;
+  font-size: 1.55rem;
+  border-radius: 12px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+}
+
+.mem-cell.open {
+  background: rgba(255, 108, 164, 0.16);
+  border-color: var(--accent);
+}
+
+.mem-cell:disabled {
+  opacity: 0.95;
+}
+
+.doodle-canvas {
+  width: 100%;
+  aspect-ratio: 340 / 240;
+  background: #0b040c;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  touch-action: none;
+  display: block;
+}
+
 .chip-row {
   display: flex;
   gap: 6px;

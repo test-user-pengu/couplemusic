@@ -15,10 +15,16 @@ import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
 import { WatchView } from './components/WatchView';
 import type { TodCard } from './components/GamesPanel';
+import type { DoodleSegment } from './components/DoodleGame';
 import {
   applyTttMove,
+  dropC4Disc,
+  initialC4State,
+  initialMemoryGame,
   initialTttState,
   resolveRps,
+  type C4State,
+  type MemoryGameState,
   type RpsChoice,
   type TttState
 } from './games/gameLogic';
@@ -255,6 +261,19 @@ export function App() {
   const totMyRef = useRef<'a' | 'b' | null>(null);
   const totPartnerRef = useRef<'a' | 'b' | null>(null);
   const totIdxRef = useRef(0);
+  const [c4State, setC4State] = useState<C4State>(initialC4State);
+  const [memState, setMemState] = useState<MemoryGameState>(() => initialMemoryGame());
+  const memStateRef = useRef<MemoryGameState>(memState);
+  const [likelyIdx, setLikelyIdx] = useState(0);
+  const likelyIdxRef = useRef(0);
+  const [likelyMyPick, setLikelyMyPick] = useState<'A' | 'B' | null>(null);
+  const [likelyPartnerPick, setLikelyPartnerPick] = useState<'A' | 'B' | null>(null);
+  const [doodleWord, setDoodleWord] = useState('');
+  const doodleWordRef = useRef('');
+  const [doodleIsDrawer, setDoodleIsDrawer] = useState(false);
+  const [doodleLastGuess, setDoodleLastGuess] = useState<{ text: string; correct: boolean } | null>(null);
+  const [doodleIncomingSeg, setDoodleIncomingSeg] = useState<DoodleSegment | null>(null);
+  const [doodleClearTick, setDoodleClearTick] = useState(0);
 
   const tracksByHash = useMemo(() => {
     const map = new Map<string, TrackMeta>();
@@ -935,6 +954,49 @@ export function App() {
         setTotMyPick(null);
         setTotPartnerPick(null);
         return;
+      case 'game-c4':
+        setC4State(msg.state);
+        if (msg.state.turn === roleRef.current && !msg.state.winner) {
+          playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        }
+        return;
+      case 'game-mem':
+        memStateRef.current = msg.state;
+        setMemState(msg.state);
+        return;
+      case 'game-likely-pick':
+        if (msg.idx !== likelyIdxRef.current) return;
+        setLikelyPartnerPick(msg.pick);
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      case 'game-likely-next':
+        likelyIdxRef.current = msg.idx;
+        setLikelyIdx(msg.idx);
+        setLikelyMyPick(null);
+        setLikelyPartnerPick(null);
+        return;
+      case 'game-doodle-start':
+        doodleWordRef.current = msg.word;
+        setDoodleWord(msg.word);
+        setDoodleIsDrawer(false);
+        setDoodleLastGuess(null);
+        setDoodleClearTick((n) => n + 1);
+        return;
+      case 'game-doodle-seg':
+        setDoodleIncomingSeg({ ...msg.seg });
+        return;
+      case 'game-doodle-clear':
+        setDoodleClearTick((n) => n + 1);
+        return;
+      case 'game-doodle-guess': {
+        const correct =
+          Boolean(doodleWordRef.current) &&
+          msg.guess.trim().toLowerCase() === doodleWordRef.current.trim().toLowerCase();
+        setDoodleLastGuess({ text: msg.guess, correct });
+        if (correct) spawnFx('🎉', 6);
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      }
     }
   };
 
@@ -1997,6 +2059,16 @@ export function App() {
             totMyPick,
             totPartnerPick,
             totMatches,
+            c4: c4State,
+            memory: memState,
+            likelyIdx,
+            likelyMyPick,
+            likelyPartnerPick,
+            doodleWord,
+            doodleIsDrawer,
+            doodleLastGuess,
+            doodleIncomingSeg,
+            doodleClearTick,
             onTttMove: (idx) => {
               const next = applyTttMove(tttState, idx, roleRef.current);
               setTttState(next);
@@ -2056,6 +2128,92 @@ export function App() {
               setTotMyPick(null);
               setTotPartnerPick(null);
               sendJson({ type: 'game-tot-next', idx: nextIdx });
+            },
+            onC4Drop: (col) => {
+              const next = dropC4Disc(c4State, col, roleRef.current);
+              setC4State(next);
+              sendJson({ type: 'game-c4', state: next });
+            },
+            onC4Reset: () => {
+              const next: C4State = {
+                ...initialC4State(),
+                scoreA: c4State.scoreA,
+                scoreB: c4State.scoreB,
+                turn: c4State.turn === 'A' ? 'B' : 'A'
+              };
+              setC4State(next);
+              sendJson({ type: 'game-c4', state: next });
+            },
+            onMemoryFlip: (idx) => {
+              const cur = memStateRef.current;
+              if (cur.turn !== roleRef.current || cur.flipped.length >= 2 || cur.flipped.includes(idx) || cur.matched.includes(idx)) return;
+              const flipped = [...cur.flipped, idx];
+              const next: MemoryGameState = { ...cur, flipped };
+              memStateRef.current = next;
+              setMemState(next);
+              sendJson({ type: 'game-mem', state: next });
+              if (flipped.length === 2) {
+                const [i1, i2] = flipped;
+                const isMatch = cur.cards[i1] === cur.cards[i2];
+                window.setTimeout(() => {
+                  const settled: MemoryGameState = isMatch
+                    ? {
+                        ...cur,
+                        matched: [...cur.matched, i1, i2],
+                        flipped: [],
+                        scoreA: cur.scoreA + (cur.turn === 'A' ? 1 : 0),
+                        scoreB: cur.scoreB + (cur.turn === 'B' ? 1 : 0)
+                      }
+                    : {
+                        ...cur,
+                        flipped: [],
+                        turn: cur.turn === 'A' ? 'B' : 'A'
+                      };
+                  memStateRef.current = settled;
+                  setMemState(settled);
+                  sendJson({ type: 'game-mem', state: settled });
+                  if (isMatch) spawnFx('💗', 4);
+                }, 700);
+              }
+            },
+            onMemoryReset: () => {
+              const next = initialMemoryGame();
+              memStateRef.current = next;
+              setMemState(next);
+              sendJson({ type: 'game-mem', state: next });
+            },
+            onLikelyPick: (pick) => {
+              setLikelyMyPick(pick);
+              sendJson({ type: 'game-likely-pick', idx: likelyIdxRef.current, pick });
+            },
+            onLikelyNext: () => {
+              const nextIdx = likelyIdxRef.current + 1;
+              likelyIdxRef.current = nextIdx;
+              setLikelyIdx(nextIdx);
+              setLikelyMyPick(null);
+              setLikelyPartnerPick(null);
+              sendJson({ type: 'game-likely-next', idx: nextIdx });
+            },
+            onDoodleSeg: (seg) => sendJson({ type: 'game-doodle-seg', seg }),
+            onDoodleClear: () => {
+              setDoodleClearTick((n) => n + 1);
+              sendJson({ type: 'game-doodle-clear' });
+            },
+            onDoodleStart: (word) => {
+              doodleWordRef.current = word;
+              setDoodleWord(word);
+              setDoodleIsDrawer(true);
+              setDoodleLastGuess(null);
+              setDoodleClearTick((n) => n + 1);
+              sendJson({ type: 'game-doodle-start', word });
+            },
+            onDoodleGuess: (guess) => {
+              const correct =
+                Boolean(doodleWordRef.current) &&
+                guess.trim().toLowerCase() === doodleWordRef.current.trim().toLowerCase();
+              setDoodleLastGuess({ text: guess, correct });
+              if (correct) spawnFx('🎉', 6);
+              sendJson({ type: 'game-doodle-guess', guess });
             }
           }}
         />

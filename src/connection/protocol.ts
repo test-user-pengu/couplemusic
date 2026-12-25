@@ -2,7 +2,8 @@ import type { PlaylistState, TrackMeta } from '../library/db';
 import type { EncryptedBox } from '../security/crypto';
 import type { GestureId } from '../fun/gestures';
 import type { ChatAnimId } from '../fun/themes';
-import type { RpsChoice, TttState } from '../games/gameLogic';
+import type { RpsChoice, TttState, C4State, MemoryGameState } from '../games/gameLogic';
+import type { DoodleSegment } from '../components/DoodleGame';
 import type { SyncState } from '../sync/syncEngine';
 import type { WatchQueueItem, YouTubeSyncState } from '../watch/youtube';
 
@@ -48,7 +49,15 @@ export type P2PMessage =
   | { type: 'game-rps-reset' }
   | { type: 'game-tod'; kind: 'Truth' | 'Dare'; text: string; spicy: boolean }
   | { type: 'game-tot-pick'; idx: number; pick: 'a' | 'b' }
-  | { type: 'game-tot-next'; idx: number };
+  | { type: 'game-tot-next'; idx: number }
+  | { type: 'game-c4'; state: C4State }
+  | { type: 'game-mem'; state: MemoryGameState }
+  | { type: 'game-likely-pick'; idx: number; pick: 'A' | 'B' }
+  | { type: 'game-likely-next'; idx: number }
+  | { type: 'game-doodle-start'; word: string }
+  | { type: 'game-doodle-seg'; seg: DoodleSegment }
+  | { type: 'game-doodle-clear' }
+  | { type: 'game-doodle-guess'; guess: string };
 
 export function parseP2PMessage(raw: string): P2PMessage | null {
   try {
