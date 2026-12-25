@@ -883,6 +883,54 @@ input[type='range'] {
   100% { opacity: 1; transform: rotateY(0deg) scale(1); }
 }
 
+.tap-btn {
+  transition: transform 0.12s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.tap-btn:active {
+  transform: scale(0.84);
+}
+
+.tap-btn.tapped {
+  background: var(--ok) !important;
+  color: #062113 !important;
+  border-color: var(--ok) !important;
+  animation: btnPop 0.35s ease;
+}
+
+@keyframes btnPop {
+  0% { transform: scale(0.82); }
+  55% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+.mini-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  background: rgba(20, 9, 22, 0.94);
+  border: 1px solid var(--accent);
+  color: #fff3f8;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 90vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 60;
+  pointer-events: none;
+  animation: toastPop 0.24s ease;
+  box-shadow: 0 6px 22px rgba(255, 92, 147, 0.28);
+}
+
+@keyframes toastPop {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.92); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
 .chip-row {
   display: flex;
   gap: 6px;

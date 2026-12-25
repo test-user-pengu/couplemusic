@@ -112,6 +112,7 @@ interface StoredPrefs {
   themeId: ThemeId;
   bgDim: number;
   liveFreqViz: boolean;
+  liveFreqVizSetByUser?: boolean;
   msgChime: boolean;
   hideAdultSection: boolean;
   manualDelayMs: number;
@@ -129,7 +130,7 @@ const DEFAULT_PREFS: StoredPrefs = {
   calmMode: false,
   themeId: 'velvet-rose',
   bgDim: 0.62,
-  liveFreqViz: false,
+  liveFreqViz: true,
   msgChime: true,
   hideAdultSection: false,
   manualDelayMs: 0,
@@ -1368,6 +1369,7 @@ export function App() {
           turnEndpoint: savedPrefs.turnEndpoint || DEFAULT_PREFS.turnEndpoint,
           giphyKey: savedPrefs.giphyKey || DEFAULT_PREFS.giphyKey,
           msgChime: savedPrefs.msgChime ?? true,
+          liveFreqViz: savedPrefs.liveFreqVizSetByUser ? savedPrefs.liveFreqViz : true,
           hideAdultSection: savedPrefs.hideAdultSection ?? false,
           firebaseConfig: savedPrefs.firebaseConfig ?? DEFAULT_PREFS.firebaseConfig
         };
@@ -1488,7 +1490,12 @@ export function App() {
         }
       }
     };
-    const onFirstTouch = () => unlockMessageChime();
+    const onFirstTouch = () => {
+      unlockMessageChime();
+      if (audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('pointerdown', onFirstTouch, { passive: true, once: true });
@@ -2466,7 +2473,9 @@ export function App() {
             setCustomBgUrl(null);
           }}
           onBgDimChange={(bgDim) => void savePrefs({ ...prefs, bgDim })}
-          onLiveFreqVizChange={(liveFreqViz) => void savePrefs({ ...prefs, liveFreqViz })}
+          onLiveFreqVizChange={(liveFreqViz) =>
+            void savePrefs({ ...prefs, liveFreqViz, liveFreqVizSetByUser: true })
+          }
           onMsgChimeChange={(msgChime) => void savePrefs({ ...prefs, msgChime })}
           onHideAdultChange={(hideAdultSection) => void savePrefs({ ...prefs, hideAdultSection })}
           onTestChime={() => {

@@ -22,6 +22,16 @@ interface LibraryViewProps {
 export function LibraryView(props: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [flashBtn, setFlashBtn] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+
+  const triggerBtnFeedback = (key: string, msg: string) => {
+    setFlashBtn(key);
+    setToast(msg);
+    if (typeof navigator.vibrate === 'function') navigator.vibrate(25);
+    window.setTimeout(() => setFlashBtn((cur) => (cur === key ? null : cur)), 1000);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 1300);
+  };
 
   const filtered = useMemo(
     () => fuzzySearchTracks(props.tracks, query),
@@ -145,25 +155,34 @@ export function LibraryView(props: LibraryViewProps) {
                     </button>
                   )}
                   <button
-                    className="ghost small"
+                    className={`ghost small tap-btn ${flashBtn === `next:${t.hash}` ? 'tapped' : ''}`}
                     disabled={unavailable}
-                    onClick={() => props.onPlayNext(t.hash)}
+                    onClick={() => {
+                      props.onPlayNext(t.hash);
+                      triggerBtnFeedback(`next:${t.hash}`, `⏭ Playing next: ${t.title.slice(0, 22)}`);
+                    }}
                     title="Play next"
                   >
-                    ⏭
+                    {flashBtn === `next:${t.hash}` ? '✓' : '⏭'}
                   </button>
                   <button
-                    className="ghost small"
+                    className={`ghost small tap-btn ${flashBtn === `queue:${t.hash}` ? 'tapped' : ''}`}
                     disabled={unavailable}
-                    onClick={() => props.onAddToPlaylist(t.hash)}
+                    onClick={() => {
+                      props.onAddToPlaylist(t.hash);
+                      triggerBtnFeedback(`queue:${t.hash}`, `＋ Added to queue: ${t.title.slice(0, 22)}`);
+                    }}
                     title="Add to queue"
                   >
-                    ＋
+                    {flashBtn === `queue:${t.hash}` ? '✓' : '＋'}
                   </button>
                   <button
-                    className="small"
+                    className="small tap-btn"
                     disabled={unavailable}
-                    onClick={() => props.onPlayTrack(t.hash)}
+                    onClick={() => {
+                      triggerBtnFeedback(`play:${t.hash}`, `▶ ${t.title.slice(0, 22)}`);
+                      props.onPlayTrack(t.hash);
+                    }}
                     title="Play now"
                   >
                     ▶
@@ -182,6 +201,7 @@ export function LibraryView(props: LibraryViewProps) {
           )}
         </>
       )}
+      {toast && <div className="mini-toast">{toast}</div>}
     </section>
   );
 }
