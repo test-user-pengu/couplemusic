@@ -619,22 +619,16 @@ export function App() {
     const expected = computeExpectedPositionSec(state, sharedNow(), manualDelayRef.current);
     const decision = computeDriftDecision(expected, audio.currentTime);
     setDriftMs(Math.round(decision.driftMs));
-    if (decision.kind === 'none') {
-      if (audio.playbackRate !== 1) {
-        audio.playbackRate = 1;
-        setRate(1);
-      }
-    } else if (decision.kind === 'rate') {
-      if (audio.playbackRate !== decision.rate) {
-        audio.preservesPitch = true;
-        audio.playbackRate = decision.rate;
-        setRate(decision.rate);
-      }
-    } else {
-      audio.playbackRate = 1;
-      setRate(1);
+    if (decision.kind === 'seek' && Math.abs(decision.driftMs) > 1000) {
+      // Only correct genuinely large drift (>=1s) with a 10s cooldown; never warp playbackRate
+      // mid-song (Android Chrome's time-stretcher causes audible "kit kit" clicks).
+      if (now - lastPlayStartTsRef.current < 10_000) return;
       lastPlayStartTsRef.current = now;
       audio.currentTime = decision.targetSec;
+    }
+    if (audio.playbackRate !== 1) {
+      audio.playbackRate = 1;
+      setRate(1);
     }
   };
 
@@ -1885,7 +1879,7 @@ export function App() {
             if (audioRef.current && audioRef.current.readyState < 3 && syncStateRef.current?.action === 'play') {
               sendJson({ type: 'buffering', buffering: true });
             }
-          }, 1500);
+          }, 4000);
         }}
         onEnded={() => stepPlaylist('next')}
         onPlay={() => {

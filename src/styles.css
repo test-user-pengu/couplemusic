@@ -112,15 +112,15 @@ body {
 @keyframes colorDrift {
   0% {
     transform: translate3d(-4%, -3%, 0) scale(1);
-    filter: hue-rotate(0deg);
+    opacity: 0.58;
   }
   50% {
     transform: translate3d(4%, 3%, 0) scale(1.06);
-    filter: hue-rotate(16deg);
+    opacity: 0.85;
   }
   100% {
     transform: translate3d(-2%, 4%, 0) scale(1.02);
-    filter: hue-rotate(-14deg);
+    opacity: 0.65;
   }
 }
 

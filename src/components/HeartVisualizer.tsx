@@ -39,6 +39,7 @@ export function HeartVisualizer({
     const smoothed = new Float32Array(count);
     let smoothBass = 0;
     let raf = 0;
+    let lastFrameMs = 0;
 
     const heartPoint = (t: number, scale: number) => {
       const x = 16 * Math.pow(Math.sin(t), 3);
@@ -47,6 +48,11 @@ export function HeartVisualizer({
     };
 
     const draw = (nowMs: number) => {
+      if (!calmMode && isPlaying && lastFrameMs > 0 && nowMs - lastFrameMs < 32) {
+        raf = window.requestAnimationFrame(draw);
+        return;
+      }
+      lastFrameMs = nowMs;
       ctx.clearRect(0, 0, size, size);
 
       let bass = 0;
