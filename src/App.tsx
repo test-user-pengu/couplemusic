@@ -13,6 +13,12 @@ import { LibraryView } from './components/LibraryView';
 import { PlayerView } from './components/PlayerView';
 import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
+import { WatchView } from './components/WatchView';
+import {
+  shouldApplyYouTubeState,
+  type WatchQueueItem,
+  type YouTubeSyncState
+} from './watch/youtube';
 import { playMessageChime } from './fun/chime';
 import { triggerGestureVibration, type GestureId } from './fun/gestures';
 import { getEnvGiphyKey } from './fun/giphy';
@@ -77,7 +83,7 @@ import {
 } from './sync/syncEngine';
 import { TransferManager, type TransferProgress } from './transfer/transferManager';
 
-type Tab = 'player' | 'library' | 'playlist' | 'fun' | 'pair' | 'settings';
+type Tab = 'player' | 'library' | 'playlist' | 'watch' | 'fun' | 'pair' | 'settings';
 
 interface FloatingFx {
   id: number;
@@ -223,6 +229,10 @@ export function App() {
   const [chatHistory, setChatHistory] = useState<FlashChatMessage[]>([]);
   const [customBgUrl, setCustomBgUrl] = useState<string | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const [ytState, setYtState] = useState<YouTubeSyncState | null>(null);
+  const [ytQueue, setYtQueue] = useState<WatchQueueItem[]>([]);
+  const ytStateRef = useRef<YouTubeSyncState | null>(null);
+  const ytQueueRef = useRef<WatchQueueItem[]>([]);
 
   const tracksByHash = useMemo(() => {
     const map = new Map<string, TrackMeta>();
@@ -840,6 +850,20 @@ export function App() {
         else await idbDelete('stickers', msg.id);
         await refreshPrivateItems();
         return;
+      case 'yt-state':
+        if (shouldApplyYouTubeState(ytStateRef.current, msg.state)) {
+          ytStateRef.current = msg.state;
+          setYtState(msg.state);
+          if (msg.state.action === 'play' || msg.state.action === 'load') {
+            setTab('watch');
+          }
+        }
+        return;
+      case 'yt-queue':
+        ytQueueRef.current = msg.items;
+        setYtQueue(msg.items);
+        await idbPut('kv', 'ytQueue', msg.items);
+        return;
     }
   };
 
@@ -1051,6 +1075,9 @@ export function App() {
       }
       sendCatalog();
       sendJson({ type: 'playlist', playlist: playlistRef.current });
+      if (ytQueueRef.current.length > 0) {
+        sendJson({ type: 'yt-queue', items: ytQueueRef.current });
+      }
       if (roleRef.current === 'B') sendPing();
       if (activeModeRef.current === 'raw' && roomCodeRef.current && signalingRef.current) {
         void signalingRef.current.deleteSignals(roomCodeRef.current).catch(() => undefined);
@@ -1202,6 +1229,12 @@ export function App() {
       if (savedPl) {
         playlistRef.current = savedPl;
         setPlaylist(savedPl);
+      }
+
+      const savedYtQueue = await idbGet<WatchQueueItem[]>('kv', 'ytQueue');
+      if (Array.isArray(savedYtQueue)) {
+        ytQueueRef.current = savedYtQueue;
+        setYtQueue(savedYtQueue);
       }
 
       await refreshTracks();
@@ -1787,6 +1820,53 @@ export function App() {
         />
       )}
 
+      {tab === 'watch' && (
+        <WatchView
+          connected={connected}
+          syncState={ytState}
+          queue={ytQueue}
+          sharedNow={sharedNow}
+          onPauseMusic={() => {
+            if (isPlaying || syncStateRef.current?.action === 'play') {
+              broadcastAction('pause');
+            }
+          }}
+          onBroadcastAction={(action, videoId, posSec) => {
+            const nextSeq = (ytStateRef.current?.seq ?? 0) + 1;
+            const next: YouTubeSyncState = {
+              seq: nextSeq,
+              sender: roleRef.current,
+              videoId,
+              action,
+              positionSec: posSec,
+              targetSharedTimeMs: action === 'play' ? sharedNow() + 450 : sharedNow()
+            };
+            ytStateRef.current = next;
+            setYtState(next);
+            sendJson({ type: 'yt-state', state: next });
+          }}
+          onAddQueue={(item) => {
+            const next = [item, ...ytQueueRef.current.filter((x) => x.videoId !== item.videoId)];
+            ytQueueRef.current = next;
+            setYtQueue(next);
+            void idbPut('kv', 'ytQueue', next);
+            sendJson({ type: 'yt-queue', items: next });
+          }}
+          onRemoveQueue={(idx) => {
+            const next = ytQueueRef.current.filter((_, i) => i !== idx);
+            ytQueueRef.current = next;
+            setYtQueue(next);
+            void idbPut('kv', 'ytQueue', next);
+            sendJson({ type: 'yt-queue', items: next });
+          }}
+          onSendChat={(t) => void handleSendChat(t)}
+          onSendEmoji={(emoji) => {
+            spawnFx(emoji, 5);
+            sendJson({ type: 'emoji', emoji });
+          }}
+        />
+      )}
+
       {tab === 'fun' && (
         <FunView
           connected={connected}
@@ -1962,6 +2042,7 @@ export function App() {
             ['player', '🎧', 'Player'],
             ['library', '🎵', 'Library'],
             ['playlist', '📜', 'Queue'],
+            ['watch', '📺', 'Watch'],
             ['fun', '💗', 'Fun'],
             ['pair', '🔗', 'Pair'],
             ['settings', '⚙️', 'More']

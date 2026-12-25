@@ -3,6 +3,7 @@ import type { EncryptedBox } from '../security/crypto';
 import type { GestureId } from '../fun/gestures';
 import type { ChatAnimId } from '../fun/themes';
 import type { SyncState } from '../sync/syncEngine';
+import type { WatchQueueItem, YouTubeSyncState } from '../watch/youtube';
 
 export type TrackSummary = Omit<TrackMeta, 'hasLocalBlob' | 'partnerHas' | 'addedBy'>;
 
@@ -36,7 +37,10 @@ export type P2PMessage =
   | { type: 'giphy'; url: string; title: string }
   // Private 18+ dual consent + remote delete
   | { type: 'adult-toggle'; enabled: boolean }
-  | { type: 'delete-item'; scope: 'secret' | 'memory' | 'sticker'; id: string };
+  | { type: 'delete-item'; scope: 'secret' | 'memory' | 'sticker'; id: string }
+  // YouTube Watch Together
+  | { type: 'yt-state'; state: YouTubeSyncState }
+  | { type: 'yt-queue'; items: WatchQueueItem[] };
 
 export function parseP2PMessage(raw: string): P2PMessage | null {
   try {
