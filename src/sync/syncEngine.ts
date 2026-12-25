@@ -28,8 +28,8 @@ export type DriftDecision =
   | { kind: 'seek'; targetSec: number; driftMs: number };
 
 export const SCHEDULE_LEAD_MS = 600;
-export const SMALL_DRIFT_MS = 40;
-export const HARD_SEEK_DRIFT_MS = 500;
+export const SMALL_DRIFT_MS = 80;
+export const HARD_SEEK_DRIFT_MS = 650;
 const MAX_CLOCK_SAMPLES = 8;
 
 export function addClockSample(
@@ -73,7 +73,7 @@ export function computeDriftDecision(expectedPosSec: number, actualPosSec: numbe
     return { kind: 'none', rate: 1, driftMs };
   }
   if (abs <= HARD_SEEK_DRIFT_MS) {
-    return { kind: 'rate', rate: driftMs > 0 ? 1.02 : 0.98, driftMs };
+    return { kind: 'rate', rate: driftMs > 0 ? 1.01 : 0.99, driftMs };
   }
   return { kind: 'seek', targetSec: Math.max(0, expectedPosSec), driftMs };
 }

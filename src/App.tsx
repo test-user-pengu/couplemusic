@@ -221,6 +221,8 @@ export function App() {
   const [playlist, setPlaylist] = useState<PlaylistState>(emptyPlaylist());
   const currentHashRef = useRef<string | null>(null);
   const bufferingTimerRef = useRef<number | null>(null);
+  const lastPlayStartTsRef = useRef(0);
+  const lastDriftCheckTsRef = useRef(0);
   const [currentHash, setCurrentHash] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
@@ -558,9 +560,13 @@ export function App() {
         if (Math.abs(audio.currentTime - targetSec) > 0.2) {
           audio.currentTime = targetSec;
         }
+        audio.preservesPitch = true;
         audio
           .play()
-          .then(() => setIsPlaying(true))
+          .then(() => {
+            lastPlayStartTsRef.current = Date.now();
+            setIsPlaying(true);
+          })
           .catch(() => setBannerErr('Tap Play once so Chrome allows audio playback.'))
           .finally(finishFlag);
       };
@@ -604,6 +610,12 @@ export function App() {
     const state = syncStateRef.current;
     if (!audio || !state || state.action !== 'play' || audio.paused) return;
     if (scheduleTimerRef.current !== null) return;
+    const now = Date.now();
+    // Let audio decoder & Bluetooth buffer settle on song start/seek (prevents "kit kit" stutter).
+    if (now - lastPlayStartTsRef.current < 1600) return;
+    if (now - lastDriftCheckTsRef.current < 2500) return;
+    lastDriftCheckTsRef.current = now;
+
     const expected = computeExpectedPositionSec(state, sharedNow(), manualDelayRef.current);
     const decision = computeDriftDecision(expected, audio.currentTime);
     setDriftMs(Math.round(decision.driftMs));
@@ -614,12 +626,14 @@ export function App() {
       }
     } else if (decision.kind === 'rate') {
       if (audio.playbackRate !== decision.rate) {
+        audio.preservesPitch = true;
         audio.playbackRate = decision.rate;
         setRate(decision.rate);
       }
     } else {
       audio.playbackRate = 1;
       setRate(1);
+      lastPlayStartTsRef.current = now;
       audio.currentTime = decision.targetSec;
     }
   };
@@ -1853,7 +1867,6 @@ export function App() {
               // Ignore unsupported state updates.
             }
           }
-          checkDrift();
         }}
         onPlaying={() => {
           if (bufferingTimerRef.current !== null) {

@@ -45,8 +45,8 @@ describe('syncEngine', () => {
     };
     expect(computeExpectedPositionSec(state, 12_000, 200)).toBeCloseTo(14.2, 3);
     expect(computeDriftDecision(10.02, 10.0).kind).toBe('none');
-    expect(computeDriftDecision(10.15, 10.0)).toMatchObject({ kind: 'rate', rate: 1.02 });
-    expect(computeDriftDecision(9.85, 10.0)).toMatchObject({ kind: 'rate', rate: 0.98 });
+    expect(computeDriftDecision(10.15, 10.0)).toMatchObject({ kind: 'rate', rate: 1.01 });
+    expect(computeDriftDecision(9.85, 10.0)).toMatchObject({ kind: 'rate', rate: 0.99 });
     expect(computeDriftDecision(10.8, 10.0)).toMatchObject({ kind: 'seek', targetSec: 10.8 });
   });
 
