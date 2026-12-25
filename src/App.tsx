@@ -1539,43 +1539,59 @@ export function App() {
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
   }, [isPlaying]);
 
-  const handleImportFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const handleImportFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const list = [...files];
     setBannerErr('');
-    setStatus(`Importing ${files.length} file(s)…`);
+    setStatus(`Importing ${list.length} file(s)…`);
     try {
       await requestPersistentStorage();
       let imported = 0;
-      for (const file of Array.from(files)) {
-        const space = await checkStorageAvailable(file.size);
-        if (!space.ok) {
-          setBannerErr(`Low browser storage — could not save "${file.name}". Free space and retry.`);
-          continue;
+      let skipped = 0;
+      let failed = 0;
+      for (let i = 0; i < list.length; i += 1) {
+        const file = list[i];
+        setStatus(`Importing ${i + 1}/${list.length}: ${file.name.slice(0, 22)}…`);
+        try {
+          const space = await checkStorageAvailable(file.size);
+          if (!space.ok) {
+            setBannerErr(`Low browser storage — could not save "${file.name}". Free space and retry.`);
+            failed += 1;
+            continue;
+          }
+          const buf = await file.arrayBuffer();
+          const hash = await hashSha256Hex(buf);
+          const existing = await idbGet<TrackMeta>('tracks', hash);
+          if (existing?.hasLocalBlob) {
+            skipped += 1;
+            continue; // SHA-256 duplicate merge
+          }
+          const tags = parseId3v2(buf, file.name);
+          const duration = await probeAudioDuration(file);
+          const mime = file.type || 'audio/mpeg';
+          await idbPut('audioBlobs', hash, new Blob([buf], { type: mime }));
+          await idbPut<TrackMeta>('tracks', hash, {
+            hash,
+            title: tags.title,
+            artist: tags.artist,
+            album: tags.album,
+            durationSec: duration,
+            size: file.size,
+            mime,
+            coverDataUrl: tags.coverDataUrl,
+            addedBy: existing ? 'both' : 'you',
+            hasLocalBlob: true,
+            partnerHas: existing?.partnerHas ?? false,
+            dedication: existing?.dedication,
+            addedAt: Date.now()
+          });
+          imported += 1;
+          if (imported === 1 || imported % 5 === 0 || i === list.length - 1) {
+            await refreshTracks();
+          }
+        } catch {
+          failed += 1;
         }
-        const buf = await file.arrayBuffer();
-        const hash = await hashSha256Hex(buf);
-        const existing = await idbGet<TrackMeta>('tracks', hash);
-        if (existing?.hasLocalBlob) continue; // SHA-256 duplicate merge
-        const tags = parseId3v2(buf, file.name);
-        const duration = await probeAudioDuration(file);
-        const mime = file.type || 'audio/mpeg';
-        await idbPut('audioBlobs', hash, new Blob([buf], { type: mime }));
-        await idbPut<TrackMeta>('tracks', hash, {
-          hash,
-          title: tags.title,
-          artist: tags.artist,
-          album: tags.album,
-          durationSec: duration,
-          size: file.size,
-          mime,
-          coverDataUrl: tags.coverDataUrl,
-          addedBy: existing ? 'both' : 'you',
-          hasLocalBlob: true,
-          partnerHas: existing?.partnerHas ?? false,
-          dedication: existing?.dedication,
-          addedAt: Date.now()
-        });
-        imported += 1;
       }
       await refreshTracks();
       if (!currentHashRef.current) {
@@ -1583,7 +1599,8 @@ export function App() {
         if (firstLocal) await loadAudioBlobForTrack(firstLocal.hash);
       }
       sendCatalog();
-      setStatus(connected ? `Connected · imported ${imported}` : `Saved ${imported} song(s) locally`);
+      const summary = `Saved ${imported}${skipped ? ` · ${skipped} duplicate` : ''}${failed ? ` · ${failed} failed` : ''}`;
+      setStatus(connected ? `Connected · ${summary}` : summary);
     } catch (e) {
       setBannerErr(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -1665,9 +1682,9 @@ export function App() {
     }
   };
 
-  const handleImportStickers = async (files: FileList, adult: boolean) => {
+  const handleImportStickers = async (files: File[], adult: boolean) => {
     try {
-      const arr = Array.from(files);
+      const arr = [...files];
       for (const file of arr) {
         const isRawWebp = file.type === 'image/webp' || /\.webp$/i.test(file.name);
         const stripped = isRawWebp ? { blob: file, mime: 'image/webp' } : await stripImageMetadata(file);
@@ -1967,6 +1984,7 @@ export function App() {
           tracks={tracks}
           currentHash={currentHash}
           connected={connected}
+          statusText={status}
           transfer={transfer}
           onImportFiles={(f) => void handleImportFiles(f)}
           onPlayTrack={(hash) => {

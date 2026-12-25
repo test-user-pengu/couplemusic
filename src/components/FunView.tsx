@@ -51,7 +51,7 @@ interface FunViewProps {
   onDeleteSecret: (id: string) => void;
   onAddMemory: (date: string, text: string) => void;
   onDeleteMemory: (id: string) => void;
-  onImportStickers: (files: FileList, adult: boolean) => void;
+  onImportStickers: (files: File[], adult: boolean) => void;
   onImportPack: (file: File, adult: boolean) => void;
   onTapSticker: (sticker: ViewSticker) => void;
   onDeleteSticker: (id: string) => void;
@@ -379,8 +379,9 @@ export function FunView(props: FunViewProps) {
                     multiple
                     accept="image/*,.gif,.webp"
                     onChange={(e) => {
-                      if (e.target.files?.length) props.onImportStickers(e.target.files, true);
+                      const selected = e.target.files ? Array.from(e.target.files) : [];
                       e.target.value = '';
+                      if (selected.length > 0) props.onImportStickers(selected, true);
                     }}
                   />
                 </label>

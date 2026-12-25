@@ -9,8 +9,9 @@ interface LibraryViewProps {
   tracks: TrackMeta[];
   currentHash: string | null;
   connected: boolean;
+  statusText: string;
   transfer: TransferProgress | null;
-  onImportFiles: (files: FileList | null) => void;
+  onImportFiles: (files: File[]) => void;
   onPlayTrack: (hash: string) => void;
   onPlayNext: (hash: string) => void;
   onAddToPlaylist: (hash: string) => void;
@@ -42,8 +43,9 @@ export function LibraryView(props: LibraryViewProps) {
             multiple
             accept="audio/*,.mp3,.m4a,.flac"
             onChange={(e) => {
-              props.onImportFiles(e.target.files);
+              const selected = e.target.files ? Array.from(e.target.files) : [];
               e.target.value = '';
+              if (selected.length > 0) props.onImportFiles(selected);
             }}
           />
         </label>
@@ -89,6 +91,10 @@ export function LibraryView(props: LibraryViewProps) {
             Download All
           </button>
         </div>
+      )}
+
+      {props.statusText && /import|saved|failed|low/i.test(props.statusText) && (
+        <div className="mono">{props.statusText}</div>
       )}
 
       {props.transfer && (
