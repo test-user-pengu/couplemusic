@@ -333,27 +333,64 @@ export function App() {
     root.style.setProperty('--card', activeTheme.card);
   }, [activeTheme]);
 
-  useEffect(() => {
-    if (!prefs.liveFreqViz) {
+  const ensureAudioGraph = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!prefsRef.current.liveFreqViz) {
+      // If previously attached during this session, bypass analyser and keep audio flowing.
+      if (mediaSourceRef.current && audioCtxRef.current) {
+        try {
+          mediaSourceRef.current.disconnect();
+          mediaSourceRef.current.connect(audioCtxRef.current.destination);
+          if (audioCtxRef.current.state === 'suspended') {
+            void audioCtxRef.current.resume().catch(() => undefined);
+          }
+        } catch {
+          // Ignore reconnect errors.
+        }
+      }
       setAnalyser(null);
       return;
     }
-    const audio = audioRef.current;
-    if (!audio) return;
     try {
-      const ctx = audioCtxRef.current ?? new AudioContext();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = audioCtxRef.current ?? new AudioCtx();
       audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => undefined);
+      }
       if (!mediaSourceRef.current) {
         mediaSourceRef.current = ctx.createMediaElementSource(audio);
       }
       const node = ctx.createAnalyser();
-      node.fftSize = 128;
+      node.fftSize = 256;
       node.smoothingTimeConstant = 0.78;
       mediaSourceRef.current.disconnect();
       mediaSourceRef.current.connect(node);
       node.connect(ctx.destination);
       setAnalyser(node);
     } catch {
+      // Ensure audio never stays muted if analyser setup fails.
+      if (mediaSourceRef.current && audioCtxRef.current) {
+        try {
+          mediaSourceRef.current.disconnect();
+          mediaSourceRef.current.connect(audioCtxRef.current.destination);
+        } catch {
+          // Ignore.
+        }
+      }
+      setAnalyser(null);
+    }
+  };
+
+  useEffect(() => {
+    // Only reconfigure if user already interacted and created AudioContext, never hijack <audio> before first tap.
+    if (audioCtxRef.current) {
+      ensureAudioGraph();
+    } else if (!prefs.liveFreqViz) {
       setAnalyser(null);
     }
   }, [prefs.liveFreqViz]);
@@ -567,6 +604,9 @@ export function App() {
         if (needsSeek) {
           audio.currentTime = targetSec;
         }
+        if (audioCtxRef.current?.state === 'suspended') {
+          void audioCtxRef.current.resume().catch(() => undefined);
+        }
         audio
           .play()
           .then(() => {
@@ -591,6 +631,12 @@ export function App() {
   };
 
   const broadcastAction = (action: SyncAction, posSec?: number, trackHashOverride?: string) => {
+    if (action === 'play') {
+      ensureAudioGraph();
+      if (audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+    }
     const audio = audioRef.current;
     const hash = trackHashOverride ?? currentHashRef.current ?? '';
     const nextSeq = (syncStateRef.current?.seq ?? 0) + 1;
@@ -1897,7 +1943,7 @@ export function App() {
         }}
         onEnded={() => stepPlaylist('next')}
         onPlay={() => {
-          if (prefsRef.current.liveFreqViz && audioCtxRef.current?.state === 'suspended') {
+          if (audioCtxRef.current?.state === 'suspended') {
             void audioCtxRef.current.resume().catch(() => undefined);
           }
           setIsPlaying(true);
