@@ -20,6 +20,7 @@ import {
   type TttState
 } from '../games/gameLogic';
 import { DoodleGame, type DoodleSegment } from './DoodleGame';
+import type { FlashChatMessage } from './ChatFlashOverlay';
 
 type GameKind = 'ttt' | 'c4' | 'doodle' | 'memory' | 'rps' | 'tod' | 'tot' | 'likely' | 'dice';
 
@@ -77,6 +78,8 @@ export interface GamesPanelProps {
   onTodResult: (completed: boolean) => void;
   onAddCustomTod: (items: Array<{ kind: 'Truth' | 'Dare'; text: string }>) => void;
   onRemoveCustomTod: (id: string) => void;
+  chatHistory: FlashChatMessage[];
+  onSendChat: (text: string) => void;
   onTttMove: (index: number) => void;
   onTttReset: () => void;
   onC4Drop: (col: number) => void;
@@ -109,6 +112,7 @@ export function GamesPanel(props: GamesPanelProps) {
   const [customTruthText, setCustomTruthText] = useState('');
   const [customDareText, setCustomDareText] = useState('');
   const [punishText, setPunishText] = useState('');
+  const [gameChatInput, setGameChatInput] = useState('');
   const useSpicy = props.adultUnlocked && spicyMode;
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
@@ -650,6 +654,44 @@ export function GamesPanel(props: GamesPanelProps) {
           </div>
         </div>
       )}
+
+      <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span className="mono">Game Chat {props.connected ? '' : '(offline)'}</span>
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input
+            type="text"
+            placeholder="Chat while playing…"
+            value={gameChatInput}
+            maxLength={140}
+            onChange={(e) => setGameChatInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && gameChatInput.trim()) {
+                props.onSendChat(gameChatInput.trim());
+                setGameChatInput('');
+              }
+            }}
+          />
+          <button
+            className="small"
+            disabled={!gameChatInput.trim()}
+            onClick={() => {
+              props.onSendChat(gameChatInput.trim());
+              setGameChatInput('');
+            }}
+          >
+            Send
+          </button>
+        </div>
+        {props.chatHistory.length > 0 && (
+          <div className="chat-history">
+            {props.chatHistory.filter((m) => m.text).slice(0, 5).map((m) => (
+              <div key={m.id} className="chat-history-line">
+                <strong>{m.from === 'partner' ? 'Partner' : 'You'}:</strong> {m.text}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

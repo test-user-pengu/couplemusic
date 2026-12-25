@@ -2125,6 +2125,8 @@ export function App() {
             connected,
             adultUnlocked,
             activePunishment,
+            chatHistory,
+            onSendChat: (t) => void handleSendChat(t),
             onSendPunishment: (game, text) => {
               setActivePunishment({ from: 'you', game, text });
               void (async () => {
