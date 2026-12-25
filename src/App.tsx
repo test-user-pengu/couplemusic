@@ -113,6 +113,7 @@ interface StoredPrefs {
   bgDim: number;
   liveFreqViz: boolean;
   msgChime: boolean;
+  hideAdultSection: boolean;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
   turnEndpoint: string;
@@ -130,6 +131,7 @@ const DEFAULT_PREFS: StoredPrefs = {
   bgDim: 0.62,
   liveFreqViz: false,
   msgChime: true,
+  hideAdultSection: false,
   manualDelayMs: 0,
   firebaseConfig: getEnvFirebaseConfig() ?? { apiKey: '', authDomain: '', projectId: '', appId: '' },
   turnEndpoint: ENV_TURN_URL,
@@ -291,7 +293,8 @@ export function App() {
   const currentTrack = currentHash ? tracksByHash.get(currentHash) ?? null : null;
   const connected = channelState === 'open';
   const firebaseEnabled = isValidFirebaseConfig(prefs.firebaseConfig);
-  const hidePrivateMetadata = adultLocalOn && adultPartnerOn;
+  const hidePrivateMetadata = false;
+  const adultUnlocked = !prefs.hideAdultSection;
 
   useEffect(() => {
     tracksRef.current = tracks;
@@ -312,7 +315,7 @@ export function App() {
   useEffect(() => {
     adultLocalRef.current = adultLocalOn;
     adultPartnerRef.current = adultPartnerOn;
-    updateMediaSession(currentTrack, adultLocalOn && adultPartnerOn);
+    updateMediaSession(currentTrack, false);
   }, [adultLocalOn, adultPartnerOn, currentTrack]);
 
   const activeTheme = useMemo(() => getThemePreset(prefs.themeId), [prefs.themeId]);
@@ -472,7 +475,7 @@ export function App() {
     currentHashRef.current = hash;
     setCurrentHash(hash);
     const meta = tracksRef.current.find((t) => t.hash === hash) ?? null;
-    updateMediaSession(meta, adultLocalRef.current && adultPartnerRef.current);
+    updateMediaSession(meta, false);
     return true;
   };
 
@@ -837,7 +840,6 @@ export function App() {
         return;
       }
       case 'sticker': {
-        if (msg.adult && !(adultLocalRef.current && adultPartnerRef.current)) return;
         const shared = sharedAesRef.current;
         if (!shared) return;
         const bytes = await decryptBytes(shared, msg.box).catch(() => null);
@@ -861,7 +863,6 @@ export function App() {
         return;
       }
       case 'sticker-flash': {
-        if (msg.adult && !(adultLocalRef.current && adultPartnerRef.current)) return;
         const rec = await idbGet<StickerRecord>('stickers', msg.id);
         if (!rec) return;
         const url = URL.createObjectURL(rec.blob);
@@ -939,7 +940,6 @@ export function App() {
         setRpsPartnerPick(null);
         return;
       case 'game-tod':
-        if (msg.spicy && !(adultLocalRef.current && adultPartnerRef.current)) return;
         setTodCard({
           kind: msg.kind,
           text: msg.text,
@@ -957,7 +957,6 @@ export function App() {
         playMessageChime(prefsRef.current.msgChime, calmRef.current);
         return;
       case 'game-tod-custom':
-        if (!(adultLocalRef.current && adultPartnerRef.current)) return;
         customTodRef.current = msg.items;
         setCustomTod(msg.items);
         await idbPut('kv', 'customTod', msg.items);
@@ -1024,7 +1023,6 @@ export function App() {
         return;
       }
       case 'game-dice':
-        if (!(adultLocalRef.current && adultPartnerRef.current)) return;
         setDiceRoll(msg.roll);
         spawnFx('🔥', 4);
         playMessageChime(prefsRef.current.msgChime, calmRef.current);
@@ -1370,6 +1368,7 @@ export function App() {
           turnEndpoint: savedPrefs.turnEndpoint || DEFAULT_PREFS.turnEndpoint,
           giphyKey: savedPrefs.giphyKey || DEFAULT_PREFS.giphyKey,
           msgChime: savedPrefs.msgChime ?? true,
+          hideAdultSection: savedPrefs.hideAdultSection ?? false,
           firebaseConfig: savedPrefs.firebaseConfig ?? DEFAULT_PREFS.firebaseConfig
         };
         setPrefs(merged);
@@ -1650,12 +1649,7 @@ export function App() {
       from: 'you',
       createdAt
     });
-    if (
-      syncNow &&
-      isTransportOpen() &&
-      sharedAesRef.current &&
-      (!adult || (adultLocalRef.current && adultPartnerRef.current))
-    ) {
+    if (syncNow && isTransportOpen() && sharedAesRef.current) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const wireBox = await encryptBytes(sharedAesRef.current, bytes);
       sendJson({
@@ -1720,7 +1714,6 @@ export function App() {
       anim: pickRandomChatAnim()
     });
     if (!isTransportOpen() || !sharedAesRef.current) return;
-    if (sticker.adult && !(adultLocalRef.current && adultPartnerRef.current)) return;
 
     try {
       const rec = await idbGet<StickerRecord>('stickers', sticker.id);
@@ -2068,8 +2061,8 @@ export function App() {
           connected={connected}
           paired={paired}
           giphyKey={prefs.giphyKey}
-          adultLocalOn={adultLocalOn}
-          adultPartnerOn={adultPartnerOn}
+          adultLocalOn={adultUnlocked}
+          adultPartnerOn={adultUnlocked}
           secrets={secrets}
           memories={memories}
           stickers={stickers}
@@ -2112,7 +2105,7 @@ export function App() {
           gamesProps={{
             role,
             connected,
-            adultUnlocked: hidePrivateMetadata,
+            adultUnlocked,
             activePunishment,
             onSendPunishment: (game, text) => {
               setActivePunishment({ from: 'you', game, text });
@@ -2182,9 +2175,7 @@ export function App() {
               customTodRef.current = next;
               setCustomTod(next);
               void idbPut('kv', 'customTod', next);
-              if (adultLocalRef.current && adultPartnerRef.current) {
-                sendJson({ type: 'game-tod-custom', items: next });
-              }
+              sendJson({ type: 'game-tod-custom', items: next });
               setStatus(`Added ${additions.length} private prompt(s)`);
             },
             onRemoveCustomTod: (id) => {
@@ -2192,9 +2183,7 @@ export function App() {
               customTodRef.current = next;
               setCustomTod(next);
               void idbPut('kv', 'customTod', next);
-              if (adultLocalRef.current && adultPartnerRef.current) {
-                sendJson({ type: 'game-tod-custom', items: next });
-              }
+              sendJson({ type: 'game-tod-custom', items: next });
             },
             onTttMove: (idx) => {
               const next = applyTttMove(tttState, idx, roleRef.current);
@@ -2430,6 +2419,7 @@ export function App() {
           bgDim={prefs.bgDim}
           liveFreqViz={prefs.liveFreqViz}
           msgChime={prefs.msgChime}
+          hideAdultSection={prefs.hideAdultSection}
           hasPin={Boolean(prefs.pinHash)}
           manualDelayMs={prefs.manualDelayMs}
           firebaseConfig={prefs.firebaseConfig}
@@ -2458,6 +2448,7 @@ export function App() {
           onBgDimChange={(bgDim) => void savePrefs({ ...prefs, bgDim })}
           onLiveFreqVizChange={(liveFreqViz) => void savePrefs({ ...prefs, liveFreqViz })}
           onMsgChimeChange={(msgChime) => void savePrefs({ ...prefs, msgChime })}
+          onHideAdultChange={(hideAdultSection) => void savePrefs({ ...prefs, hideAdultSection })}
           onTestChime={() => {
             unlockMessageChime();
             playMessageChime(true, false, true);

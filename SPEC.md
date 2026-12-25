@@ -58,10 +58,10 @@ Build a private Progressive Web App (PWA) for Android Chrome for exactly 2 conse
 - Animations never cover controls or interrupt audio.
 
 ## 7. Private 18+ section
-- For 2 consenting adults only. Import own adult stickers and GIFs; flirty emoji combos.
-- Off by default. Works only while both switch it on; either can turn it off at once.
+- For 2 consenting adults only. Import own adult stickers and GIFs; flirty emoji combos, Love Dice, spicy decks, and custom private prompts.
+- Unlocked by default for the couple (optional local "Hide 18+ section" toggle in Settings for quick privacy).
 - Sent encrypted, phone to phone only (WebRTC DataChannel). Never through GIPHY or any server.
-- Stored only inside IndexedDB (never saved to phone gallery). Media Session metadata hides private titles/art.
+- Stored only inside IndexedDB (never saved to phone gallery).
 - Either can delete sent items from both phones when connected.
 
 ## 8. Privacy and security

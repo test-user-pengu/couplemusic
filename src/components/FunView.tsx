@@ -139,7 +139,7 @@ export function FunView(props: FunViewProps) {
             ['gifs', '🎁 GIFs'],
             ['notes', '💌 Notes'],
             ['games', '🎮 Games'],
-            ['adult', adultUnlocked ? '🔥 18+ ON' : '🔒 18+']
+            ['adult', '🔥 18+']
           ] as Array<[FunTab, string]>
         ).map(([id, label]) => (
           <button
@@ -437,23 +437,10 @@ export function FunView(props: FunViewProps) {
 
       {subTab === 'adult' && (
         <section className="card">
-          <h2>Private 18+ Section (Consenting Adults)</h2>
+          <h2>Private 18+ Section</h2>
           <p className="muted">
-            Off by default. Unlocks only while <strong>both</strong> phones switch it ON. Either can turn it OFF immediately.
-            Imported `.wastickers` packs stay strictly in encrypted IndexedDB &amp; travel E2E phone-to-phone only — never GIPHY, never GitHub, never Gallery.
+            Always unlocked for you two. Imported `.wastickers` packs stay strictly in private IndexedDB &amp; travel E2E phone-to-phone only — never GIPHY, never GitHub, never Gallery.
           </p>
-          <div className="toggle-row">
-            <span>
-              You: <strong>{props.adultLocalOn ? 'ON' : 'OFF'}</strong> · Partner:{' '}
-              <strong>{props.adultPartnerOn ? 'ON' : 'OFF'}</strong>
-            </span>
-            <button
-              className={props.adultLocalOn ? 'danger small' : 'small'}
-              onClick={() => props.onToggleAdult(!props.adultLocalOn)}
-            >
-              {props.adultLocalOn ? 'Turn OFF Now' : 'Turn ON'}
-            </button>
-          </div>
 
           {adultUnlocked ? (
             <>
@@ -542,9 +529,7 @@ export function FunView(props: FunViewProps) {
               </div>
             </>
           ) : (
-            <p className="mono">
-              Locked ({props.connected ? 'waiting for both toggles ON' : 'connect both phones to unlock'}).
-            </p>
+            <p className="mono">Hidden (turn off "Hide 18+ section" in More → Display &amp; Audio).</p>
           )}
         </section>
       )}

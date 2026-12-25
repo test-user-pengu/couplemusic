@@ -10,6 +10,7 @@ interface SettingsViewProps {
   bgDim: number;
   liveFreqViz: boolean;
   msgChime: boolean;
+  hideAdultSection: boolean;
   hasPin: boolean;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
@@ -23,6 +24,7 @@ interface SettingsViewProps {
   onBgDimChange: (v: number) => void;
   onLiveFreqVizChange: (v: boolean) => void;
   onMsgChimeChange: (v: boolean) => void;
+  onHideAdultChange: (v: boolean) => void;
   onTestChime: () => void;
   onDelayChange: (ms: number) => void;
   onSetPin: (pin: string) => void;
@@ -98,6 +100,10 @@ export function SettingsView(props: SettingsViewProps) {
         <div className="toggle-row">
           <span>Dimmed date-night mode</span>
           <input type="checkbox" checked={props.dateNight} onChange={(e) => props.onDateNight(e.target.checked)} />
+        </div>
+        <div className="toggle-row">
+          <span>Hide 18+ section (quick local privacy toggle)</span>
+          <input type="checkbox" checked={props.hideAdultSection} onChange={(e) => props.onHideAdultChange(e.target.checked)} />
         </div>
         <div className="toggle-row">
           <span>Calm mode (stop animations &amp; vibration)</span>
