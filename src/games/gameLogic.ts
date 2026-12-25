@@ -91,7 +91,27 @@ export const TRUTHS_ADULT = [
   'Which part of my body do you miss touching the most?',
   'Where is the riskiest place we’ve wanted to kiss?',
   'What compliment from me makes you melt instantly?',
-  'Describe our ideal midnight hotel room vibe in one line.'
+  'Describe our ideal midnight hotel room vibe in one line.',
+  'What scent of mine lingers in your head the longest?',
+  'Which song instantly puts you in the mood for us?',
+  'Do you prefer eye contact or closed eyes during a deep kiss?',
+  'What is one thing I did accidentally that drove you wild?',
+  'Morning intimacy or late-night intimacy — and why?',
+  'What is a teasing move you secretly wish I did more often?',
+  'What is your favorite memory of us alone together?',
+  'Which outfit of yours do you love wearing just for me?',
+  'What kind of touch gives you instant goosebumps?',
+  'If we had zero distractions for 24 hours, what would hour one look like?',
+  'What secret craving about us haven’t you said out loud yet?',
+  'Lights dim, candlelight, or total darkness?',
+  'Do you like being pulled closer unexpectedly or leading the moment?',
+  'What is the most romantic thing you want me to whisper to you?',
+  'Which part of your body is the most sensitive to a slow kiss?',
+  'What dream about us did you wake up smiling from?',
+  'When did you last pause in the middle of the day just to miss me?',
+  'What is one rule you’d gladly break when we’re behind closed doors?',
+  'How long can you last without smiling if I just stare into your eyes?',
+  'Describe the exact feeling you get right before we kiss.'
 ];
 
 export const DARES_ADULT = [
@@ -102,9 +122,29 @@ export const DARES_ADULT = [
   'Type the exact 3 words you want whispered in your ear next time we meet.',
   'Give me a nickname only allowed after midnight.',
   'Pick a slow song, dedicate it with something spicy, and play it.',
-  'Send a "next time I see you…" promise in Secret Messages.',
+  'Send a “next time I see you…” promise in Secret Messages.',
   'Rate how much you miss me right now from 1 to 10 (and explain why).',
-  'Tell me one thing we have to do on our very next night alone.'
+  'Tell me one thing we have to do on our very next night alone.',
+  'Send a Love Chat message using only emojis to describe tonight’s mood.',
+  'Confess one intimate thought you had about me earlier this week.',
+  'Give me a 10-second slow-burn countdown in chat before saying something bold.',
+  'Pick a romantic movie scene you want us to recreate.',
+  'Name 3 things you want me to do the second you open the door.',
+  'Write a 1-line midnight dare for me to complete tomorrow.',
+  'Send the flirtiest compliment you can think of without using the word “hot”.',
+  'Describe the exact lighting, music, and vibe of our next night in.',
+  'Send a secret message that I’m only allowed to read after the song ends.',
+  'Tell me what you’re wearing right now — and what you wish you were wearing.',
+  'Pick our next Love Dice spin outcome instead of rolling it.',
+  'Type a slow kiss scenario in 2 short sentences.',
+  'Send a promise you have to keep the next time we’re in the same room.',
+  'Share one fantasy destination where you’d want us all to ourselves.',
+  'Tell me the exact spot on your neck or shoulder you want kissed first.',
+  'Write a flirty dedication on the current song right now.',
+  'Switch to a calm slow track and let me control the mood for the next song.',
+  'Send a bold “I want…” sentence as a Hold-to-Reveal secret.',
+  'Describe my hug in 3 words that make me blush.',
+  'Pick a date this week/month for our next uninterrupted late-night session.'
 ];
 
 export interface ThisOrThatQuestion {

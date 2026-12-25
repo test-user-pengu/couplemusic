@@ -81,6 +81,7 @@ const RPS_EMOJI: Record<RpsChoice, string> = {
 export function GamesPanel(props: GamesPanelProps) {
   const [game, setGame] = useState<GameKind>('ttt');
   const [spicyMode, setSpicyMode] = useState(false);
+  const [seenTod, setSeenTod] = useState<Record<string, number[]>>({});
   const useSpicy = props.adultUnlocked && spicyMode;
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
@@ -104,6 +105,7 @@ export function GamesPanel(props: GamesPanelProps) {
   const likelyRevealed = Boolean(props.likelyMyPick && props.likelyPartnerPick);
 
   const drawTod = (kind: 'Truth' | 'Dare', spicy: boolean) => {
+    const key = `${kind}-${spicy ? '18' : 'sfw'}`;
     const pool =
       kind === 'Truth'
         ? spicy
@@ -112,8 +114,13 @@ export function GamesPanel(props: GamesPanelProps) {
         : spicy
           ? DARES_ADULT
           : DARES_SFW;
-    const text = pool[Math.floor(Math.random() * pool.length)];
-    props.onTodDraw({ kind, text, spicy });
+    const used = seenTod[key] ?? [];
+    const remaining = pool.map((_, i) => i).filter((i) => !used.includes(i));
+    const fresh = remaining.length > 0 ? remaining : pool.map((_, i) => i);
+    const pickIdx = fresh[Math.floor(Math.random() * fresh.length)];
+    const nextUsed = remaining.length > 0 ? [...used, pickIdx] : [pickIdx];
+    setSeenTod((prev) => ({ ...prev, [key]: nextUsed }));
+    props.onTodDraw({ kind, text: pool[pickIdx], spicy });
   };
 
   return (
