@@ -424,7 +424,20 @@ export function App() {
 
   const isTransportOpen = () => Boolean(activeTransport()?.isOpen());
 
-  const sendJson = (msg: P2PMessage) => activeTransport()?.send(JSON.stringify(msg)) ?? false;
+  const sendJson = (msg: P2PMessage) => {
+    const tr = activeTransport();
+    if (!tr || !tr.isOpen()) return false;
+    try {
+      const payload = JSON.stringify(msg);
+      // Chrome WebRTC SCTP DataChannel closes immediately if a single message exceeds 256 KB.
+      if (payload.length > 200_000) {
+        return false;
+      }
+      return tr.send(payload);
+    } catch {
+      return false;
+    }
+  };
   const sharedNow = () => Date.now() + (roleRef.current === 'B' ? offsetMsRef.current : 0);
 
   const activeEncKey = () => sharedAesRef.current ?? localAesRef.current;
@@ -528,10 +541,15 @@ export function App() {
   };
 
   const sendCatalog = () => {
+    // Strip coverDataUrl (can be up to 512 KB per song!) and batch 25 tracks per message
+    // so large libraries never overflow WebRTC's 256 KB DataChannel limit or waste TURN quota.
     const summaries: TrackSummary[] = tracksRef.current
       .filter((t) => t.hasLocalBlob)
-      .map(({ hasLocalBlob: _h, partnerHas: _p, addedBy: _a, ...rest }) => rest);
-    sendJson({ type: 'catalog', tracks: summaries });
+      .map(({ hasLocalBlob: _h, partnerHas: _p, addedBy: _a, coverDataUrl: _c, ...rest }) => rest);
+    const BATCH = 25;
+    for (let i = 0; i < summaries.length; i += BATCH) {
+      sendJson({ type: 'catalog', tracks: summaries.slice(i, i + BATCH) });
+    }
   };
 
   const sendPing = () => {
@@ -799,6 +817,7 @@ export function App() {
               ...existing,
               partnerHas: true,
               addedBy: existing.hasLocalBlob && existing.addedBy === 'you' ? 'both' : existing.addedBy,
+              coverDataUrl: existing.coverDataUrl ?? incoming.coverDataUrl,
               dedication: existing.dedication || incoming.dedication
             });
           } else {

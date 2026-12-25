@@ -151,7 +151,9 @@ export class PeerJsTransport {
       });
 
       peer.on('disconnected', () => {
-        this.callbacks.onStatus('Signaling paused — reconnecting…');
+        if (!this.conn?.open) {
+          this.callbacks.onStatus('Signaling paused — reconnecting…');
+        }
         if (!peer.destroyed) peer.reconnect();
       });
 
