@@ -34,7 +34,7 @@ import {
   type WatchQueueItem,
   type YouTubeSyncState
 } from './watch/youtube';
-import { playMessageChime } from './fun/chime';
+import { playMessageChime, unlockMessageChime } from './fun/chime';
 import { triggerGestureVibration, type GestureId } from './fun/gestures';
 import { getEnvGiphyKey } from './fun/giphy';
 import { getThemePreset, pickRandomChatAnim, type ThemeId } from './fun/themes';
@@ -1369,6 +1369,7 @@ export function App() {
           ...savedPrefs,
           turnEndpoint: savedPrefs.turnEndpoint || DEFAULT_PREFS.turnEndpoint,
           giphyKey: savedPrefs.giphyKey || DEFAULT_PREFS.giphyKey,
+          msgChime: savedPrefs.msgChime ?? true,
           firebaseConfig: savedPrefs.firebaseConfig ?? DEFAULT_PREFS.firebaseConfig
         };
         setPrefs(merged);
@@ -1488,8 +1489,10 @@ export function App() {
         }
       }
     };
+    const onFirstTouch = () => unlockMessageChime();
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('pointerdown', onFirstTouch, { passive: true, once: true });
     document.addEventListener('visibilitychange', onVisible);
 
     const interval = window.setInterval(() => {
@@ -1500,6 +1503,7 @@ export function App() {
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('pointerdown', onFirstTouch);
       document.removeEventListener('visibilitychange', onVisible);
       window.clearInterval(interval);
       clearScheduledStart();
@@ -2454,6 +2458,10 @@ export function App() {
           onBgDimChange={(bgDim) => void savePrefs({ ...prefs, bgDim })}
           onLiveFreqVizChange={(liveFreqViz) => void savePrefs({ ...prefs, liveFreqViz })}
           onMsgChimeChange={(msgChime) => void savePrefs({ ...prefs, msgChime })}
+          onTestChime={() => {
+            unlockMessageChime();
+            playMessageChime(true, false, true);
+          }}
           onDelayChange={(manualDelayMs) => void savePrefs({ ...prefs, manualDelayMs })}
           onSetPin={(pin) => {
             void hashPinWithSalt(pin).then(({ hash, salt }) =>

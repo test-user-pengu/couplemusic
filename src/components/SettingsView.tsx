@@ -23,6 +23,7 @@ interface SettingsViewProps {
   onBgDimChange: (v: number) => void;
   onLiveFreqVizChange: (v: boolean) => void;
   onMsgChimeChange: (v: boolean) => void;
+  onTestChime: () => void;
   onDelayChange: (ms: number) => void;
   onSetPin: (pin: string) => void;
   onClearPin: () => void;
@@ -104,7 +105,12 @@ export function SettingsView(props: SettingsViewProps) {
         </div>
         <div className="toggle-row">
           <span>Message chime sound (incoming notes &amp; secrets)</span>
-          <input type="checkbox" checked={props.msgChime} onChange={(e) => props.onMsgChimeChange(e.target.checked)} />
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="ghost small" onClick={props.onTestChime}>
+              🔔 Test
+            </button>
+            <input type="checkbox" checked={props.msgChime} onChange={(e) => props.onMsgChimeChange(e.target.checked)} />
+          </div>
         </div>
         <div className="toggle-row">
           <span>Real frequency heart bars (beta — turn OFF if lock-screen pauses)</span>
