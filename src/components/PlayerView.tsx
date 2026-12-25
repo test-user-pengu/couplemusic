@@ -24,6 +24,8 @@ interface PlayerViewProps {
   accentColor: string;
   analyser: AnalyserNode | null;
   chatHistory: FlashChatMessage[];
+  queueCount: number;
+  onOpenQueue: () => void;
   onSendChat: (text: string) => void;
   onPlayPause: () => void;
   onPrev: () => void;
@@ -153,16 +155,19 @@ export function PlayerView(props: PlayerViewProps) {
         </div>
 
         {track && (
-          <div className="row">
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
             <button
-              className="ghost small"
+              className="ghost small tap-btn"
               style={{ flex: 1 }}
               onClick={() => {
                 const note = window.prompt('Dedicate this song (short message):', track.dedication ?? '');
                 if (note !== null) props.onSetDedication(track.hash, note.trim());
               }}
             >
-              💌 {track.dedication ? 'Edit dedication' : 'Dedicate this song'}
+              💌 {track.dedication ? 'Edit dedication' : 'Dedicate'}
+            </button>
+            <button className="ghost small tap-btn" onClick={props.onOpenQueue}>
+              📜 Queue ({props.queueCount})
             </button>
           </div>
         )}

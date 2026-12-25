@@ -1948,6 +1948,8 @@ export function App() {
           accentColor={activeTheme.accent}
           analyser={analyser}
           chatHistory={chatHistory}
+          queueCount={playlist.trackHashes.length}
+          onOpenQueue={() => setTab('playlist')}
           onSendChat={(t) => void handleSendChat(t)}
           onPlayPause={() => broadcastAction(isPlaying ? 'pause' : 'play')}
           onPrev={() => stepPlaylist('prev')}
@@ -2024,6 +2026,7 @@ export function App() {
           }}
           onMove={(from, to) => void commitPlaylist(moveInPlaylist(playlist, from, to))}
           onRemove={(idx) => void commitPlaylist(removeFromPlaylist(playlist, idx))}
+          onClearAll={() => void commitPlaylist({ ...emptyPlaylist(), seq: playlist.seq + 1 })}
           onToggleShuffle={() =>
             void commitPlaylist({ ...playlist, shuffle: !playlist.shuffle, seq: playlist.seq + 1 })
           }
