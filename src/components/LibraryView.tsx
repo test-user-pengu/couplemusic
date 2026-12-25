@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { TrackMeta } from '../library/db';
 import { fuzzySearchTracks } from '../library/search';
 import type { TransferProgress } from '../transfer/transferManager';
+import { MarqueeText } from './MarqueeText';
 
 const PAGE_SIZE = 120;
 
@@ -149,11 +150,13 @@ export function LibraryView(props: LibraryViewProps) {
                   {t.coverDataUrl ? <img src={t.coverDataUrl} alt="" /> : '🎵'}
                 </div>
                 <div className="track-meta">
-                  <div className="track-title">{t.title}</div>
-                  <div className="track-sub">
-                    {t.artist} · {t.addedBy} · {(t.size / 1024 / 1024).toFixed(1)} MB ·{' '}
-                    {t.hasLocalBlob ? 'Ready' : unavailable ? 'Unavailable (offline)' : 'On partner'}
-                  </div>
+                  <MarqueeText text={t.title} className="track-title" />
+                  <MarqueeText
+                    text={`${t.artist} · ${t.addedBy} · ${(t.size / 1024 / 1024).toFixed(1)} MB · ${
+                      t.hasLocalBlob ? 'Ready' : unavailable ? 'Unavailable (offline)' : 'On partner'
+                    }`}
+                    className="track-sub"
+                  />
                 </div>
                 <div className="row" style={{ gap: 4 }}>
                   {manageMode ? (

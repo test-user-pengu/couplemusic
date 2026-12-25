@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import type { PlaylistState, TrackMeta } from '../library/db';
+import { MarqueeText } from './MarqueeText';
 
 interface PlaylistViewProps {
   playlist: PlaylistState;
@@ -126,14 +127,18 @@ export function PlaylistView(props: PlaylistViewProps) {
                     onClick={() => props.onSelectIndex(idx)}
                     style={{ cursor: 'pointer' }}
                   >
-                    <div className="track-title">
-                      {idx + 1}. {track?.title ?? `Missing track (${hash.slice(0, 8)})`}
-                    </div>
-                    <div className="track-sub">
-                      {track
-                        ? `${track.artist} · ${track.hasLocalBlob ? 'Ready' : 'Partner copy'}`
-                        : 'Unavailable'}
-                    </div>
+                    <MarqueeText
+                      text={`${idx + 1}. ${track?.title ?? `Missing track (${hash.slice(0, 8)})`}`}
+                      className="track-title"
+                    />
+                    <MarqueeText
+                      text={
+                        track
+                          ? `${track.artist} · ${track.hasLocalBlob ? 'Ready' : 'Partner copy'}`
+                          : 'Unavailable'
+                      }
+                      className="track-sub"
+                    />
                   </div>
                   <button
                     className="ghost small tap-btn"

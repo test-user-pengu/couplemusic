@@ -982,6 +982,30 @@ input[type='range'] {
   border-top: 3px solid var(--accent);
 }
 
+.marquee-wrap {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.marquee-text {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.marquee-text.scrolling {
+  animation: marqueeTravel var(--marquee-dur, 8s) linear infinite;
+}
+
+.calm .marquee-text.scrolling {
+  animation: none;
+}
+
+@keyframes marqueeTravel {
+  0%, 16% { transform: translateX(0); }
+  78%, 100% { transform: translateX(var(--marquee-shift, 0px)); }
+}
+
 .chip-row {
   display: flex;
   gap: 6px;

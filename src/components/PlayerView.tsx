@@ -4,6 +4,7 @@ import type { TransferProgress } from '../transfer/transferManager';
 import { GESTURES, QUICK_EMOJIS, type GestureId } from '../fun/gestures';
 import { HeartVisualizer } from './HeartVisualizer';
 import type { FlashChatMessage } from './ChatFlashOverlay';
+import { MarqueeText } from './MarqueeText';
 
 interface PlayerViewProps {
   track: TrackMeta | null;
@@ -79,7 +80,9 @@ export function PlayerView(props: PlayerViewProps) {
         />
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: '1.12rem', fontWeight: 700 }}>
-            {track ? (props.hidePrivateMetadata ? 'Private session track' : track.title) : 'No song selected'}
+            <MarqueeText
+              text={track ? (props.hidePrivateMetadata ? 'Private session track' : track.title) : 'No song selected'}
+            />
           </div>
           <div className="muted">
             {track
