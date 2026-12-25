@@ -6,6 +6,7 @@ import {
   DARES_SFW,
   MOST_LIKELY_ADULT,
   MOST_LIKELY_PROMPTS,
+  parseBulkTodPrompts,
   resolveRps,
   rollLoveDice,
   THIS_OR_THAT,
@@ -65,7 +66,7 @@ export interface GamesPanelProps {
   customTod: CustomTodPrompt[];
   onDiceRoll: (roll: LoveDiceRoll) => void;
   onTodResult: (completed: boolean) => void;
-  onAddCustomTod: (kind: 'Truth' | 'Dare', text: string) => void;
+  onAddCustomTod: (items: Array<{ kind: 'Truth' | 'Dare'; text: string }>) => void;
   onRemoveCustomTod: (id: string) => void;
   onTttMove: (index: number) => void;
   onTttReset: () => void;
@@ -423,24 +424,22 @@ export function GamesPanel(props: GamesPanelProps) {
                     Dare
                   </button>
                 </div>
-                <div className="row" style={{ flexWrap: 'nowrap' }}>
-                  <input
-                    type="text"
-                    placeholder={`Write a private ${customTodKind.toLowerCase()}…`}
-                    value={customTodText}
-                    onChange={(e) => setCustomTodText(e.target.value)}
-                  />
-                  <button
-                    className="small"
-                    disabled={!customTodText.trim()}
-                    onClick={() => {
-                      props.onAddCustomTod(customTodKind, customTodText.trim());
-                      setCustomTodText('');
-                    }}
-                  >
-                    Add
-                  </button>
-                </div>
+                <textarea
+                  placeholder={`Paste one per line (or mix with "Truths:" / "Dares:" headers, or "T: ..." / "D: ...")`}
+                  value={customTodText}
+                  onChange={(e) => setCustomTodText(e.target.value)}
+                />
+                <button
+                  className="small"
+                  disabled={!customTodText.trim()}
+                  onClick={() => {
+                    const parsed = parseBulkTodPrompts(customTodText, customTodKind);
+                    if (parsed.length > 0) props.onAddCustomTod(parsed);
+                    setCustomTodText('');
+                  }}
+                >
+                  + Import {parseBulkTodPrompts(customTodText, customTodKind).length || ''} Prompt(s)
+                </button>
                 <span className="mono">Saved only in your private IndexedDB &amp; synced E2E P2P (never on GitHub).</span>
                 {props.customTod.map((c) => (
                   <div key={c.id} className="track-item">

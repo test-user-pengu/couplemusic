@@ -2130,14 +2130,20 @@ export function App() {
               if (completed) spawnFx('🔥', 4);
               sendJson({ type: 'game-tod-result', completed, nextTurn, score: nextScore });
             },
-            onAddCustomTod: (kind, text) => {
-              const next = [{ id: randomId(), kind, text }, ...customTodRef.current];
+            onAddCustomTod: (items) => {
+              const additions = items.map((item) => ({
+                id: randomId(),
+                kind: item.kind,
+                text: item.text
+              }));
+              const next = [...additions, ...customTodRef.current];
               customTodRef.current = next;
               setCustomTod(next);
               void idbPut('kv', 'customTod', next);
               if (adultLocalRef.current && adultPartnerRef.current) {
                 sendJson({ type: 'game-tod-custom', items: next });
               }
+              setStatus(`Added ${additions.length} private prompt(s)`);
             },
             onRemoveCustomTod: (id) => {
               const next = customTodRef.current.filter((x) => x.id !== id);

@@ -5,6 +5,7 @@ import {
   initialC4State,
   initialMemoryGame,
   initialTttState,
+  parseBulkTodPrompts,
   resolveRps
 } from './gameLogic';
 
@@ -48,5 +49,25 @@ describe('gameLogic', () => {
     const m = initialMemoryGame();
     expect(m.cards).toHaveLength(12);
     expect(new Set(m.cards).size).toBe(6);
+  });
+
+  it('splits pasted bulk Truth/Dare lists with headers, prefixes, and numbering', () => {
+    const raw = `
+      Truths:
+      1. First truth
+      - Second truth
+      Dares:
+      1) First dare
+      T: Inline truth
+      D: Inline dare
+      1. First truth
+    `;
+    expect(parseBulkTodPrompts(raw, 'Truth')).toEqual([
+      { kind: 'Truth', text: 'First truth' },
+      { kind: 'Truth', text: 'Second truth' },
+      { kind: 'Dare', text: 'First dare' },
+      { kind: 'Truth', text: 'Inline truth' },
+      { kind: 'Dare', text: 'Inline dare' }
+    ]);
   });
 });

@@ -309,3 +309,50 @@ export function rollLoveDice(rand: () => number = Math.random): LoveDiceRoll {
     time: pick(DICE_TIMES)
   };
 }
+
+/**
+ * Splits a multi-line pasted list into separate Truth/Dare prompts.
+ * - One prompt per line (strips numbering/bullets like "1. ", "- ", "• ").
+ * - Supports section headers ("Truths:", "Dares:") and line prefixes ("T:", "Truth:", "D:", "Dare:").
+ */
+export function parseBulkTodPrompts(
+  raw: string,
+  defaultKind: 'Truth' | 'Dare'
+): Array<{ kind: 'Truth' | 'Dare'; text: string }> {
+  let activeKind = defaultKind;
+  const out: Array<{ kind: 'Truth' | 'Dare'; text: string }> = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line) continue;
+
+    // Section header switches active kind
+    if (/^truths?\s*:?$/i.test(line)) {
+      activeKind = 'Truth';
+      continue;
+    }
+    if (/^dares?\s*:?$/i.test(line)) {
+      activeKind = 'Dare';
+      continue;
+    }
+
+    // Strip leading bullets or numbering ("1. ", "2) ", "- ", "* ", "• ")
+    line = line.replace(/^(?:\d+[.)]\s*|[-*•]\s+)/, '').trim();
+
+    let lineKind = activeKind;
+    const prefixMatch = line.match(/^(t|truth|d|dare)\s*[:\-]\s*/i);
+    if (prefixMatch) {
+      lineKind = prefixMatch[1].toLowerCase().startsWith('t') ? 'Truth' : 'Dare';
+      line = line.slice(prefixMatch[0].length).trim();
+    }
+
+    if (!line) continue;
+    const dedupeKey = line.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({ kind: lineKind, text: line });
+  }
+
+  return out;
+}
