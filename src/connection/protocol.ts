@@ -47,7 +47,9 @@ export type P2PMessage =
   | { type: 'game-ttt'; state: TttState }
   | { type: 'game-rps-pick'; choice: RpsChoice }
   | { type: 'game-rps-reset' }
-  | { type: 'game-tod'; kind: 'Truth' | 'Dare'; text: string; spicy: boolean }
+  | { type: 'game-tod'; kind: 'Truth' | 'Dare'; text: string; spicy: boolean; forPlayer?: 'A' | 'B'; custom?: boolean }
+  | { type: 'game-tod-result'; completed: boolean; nextTurn: 'A' | 'B'; score: { a: number; b: number } }
+  | { type: 'game-tod-custom'; items: Array<{ id: string; kind: 'Truth' | 'Dare'; text: string }> }
   | { type: 'game-tot-pick'; idx: number; pick: 'a' | 'b' }
   | { type: 'game-tot-next'; idx: number }
   | { type: 'game-c4'; state: C4State }

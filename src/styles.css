@@ -838,6 +838,51 @@ input[type='range'] {
   display: block;
 }
 
+.tod-card-stage {
+  perspective: 800px;
+}
+
+.tod-card {
+  min-height: 138px;
+  padding: 18px 14px;
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(48, 16, 40, 0.94), rgba(16, 6, 17, 0.96));
+  border: 1px solid rgba(255, 118, 174, 0.42);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  animation: todFlip 0.38s ease;
+  box-shadow: 0 8px 26px rgba(255, 79, 145, 0.16);
+}
+
+.tod-card.spicy {
+  background: linear-gradient(155deg, rgba(78, 12, 34, 0.96), rgba(20, 4, 14, 0.98));
+  border-color: #ff5c8a;
+  box-shadow: 0 8px 28px rgba(255, 62, 108, 0.28);
+}
+
+.tod-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--accent);
+}
+
+.tod-text {
+  font-size: 1.02rem;
+  line-height: 1.38;
+  color: #fff2f8;
+  font-weight: 600;
+}
+
+@keyframes todFlip {
+  0% { opacity: 0; transform: rotateY(-75deg) scale(0.92); }
+  100% { opacity: 1; transform: rotateY(0deg) scale(1); }
+}
+
 .chip-row {
   display: flex;
   gap: 6px;

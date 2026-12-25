@@ -14,7 +14,7 @@ import { PlayerView } from './components/PlayerView';
 import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
 import { WatchView } from './components/WatchView';
-import type { TodCard } from './components/GamesPanel';
+import type { CustomTodPrompt, TodCard } from './components/GamesPanel';
 import type { DoodleSegment } from './components/DoodleGame';
 import {
   applyTttMove,
@@ -255,6 +255,10 @@ export function App() {
   const rpsMyRef = useRef<RpsChoice | null>(null);
   const rpsPartnerRef = useRef<RpsChoice | null>(null);
   const [todCard, setTodCard] = useState<TodCard | null>(null);
+  const [todTurn, setTodTurn] = useState<'A' | 'B'>('A');
+  const [todScore, setTodScore] = useState({ a: 0, b: 0 });
+  const [customTod, setCustomTod] = useState<CustomTodPrompt[]>([]);
+  const customTodRef = useRef<CustomTodPrompt[]>([]);
   const [totIdx, setTotIdx] = useState(0);
   const [totMyPick, setTotMyPick] = useState<'a' | 'b' | null>(null);
   const [totPartnerPick, setTotPartnerPick] = useState<'a' | 'b' | null>(null);
@@ -935,8 +939,27 @@ export function App() {
         return;
       case 'game-tod':
         if (msg.spicy && !(adultLocalRef.current && adultPartnerRef.current)) return;
-        setTodCard({ kind: msg.kind, text: msg.text, spicy: msg.spicy });
+        setTodCard({
+          kind: msg.kind,
+          text: msg.text,
+          spicy: msg.spicy,
+          forPlayer: msg.forPlayer,
+          custom: msg.custom
+        });
         playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      case 'game-tod-result':
+        setTodCard(null);
+        setTodTurn(msg.nextTurn);
+        setTodScore(msg.score);
+        if (msg.completed) spawnFx('🔥', 4);
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      case 'game-tod-custom':
+        if (!(adultLocalRef.current && adultPartnerRef.current)) return;
+        customTodRef.current = msg.items;
+        setCustomTod(msg.items);
+        await idbPut('kv', 'customTod', msg.items);
         return;
       case 'game-tot-pick':
         if (msg.idx !== totIdxRef.current) return;
@@ -1376,6 +1399,12 @@ export function App() {
       if (Array.isArray(savedYtQueue)) {
         ytQueueRef.current = savedYtQueue;
         setYtQueue(savedYtQueue);
+      }
+
+      const savedCustomTod = await idbGet<CustomTodPrompt[]>('kv', 'customTod');
+      if (Array.isArray(savedCustomTod)) {
+        customTodRef.current = savedCustomTod;
+        setCustomTod(savedCustomTod);
       }
 
       await refreshTracks();
@@ -2078,10 +2107,46 @@ export function App() {
             doodleIncomingSeg,
             doodleClearTick,
             diceRoll,
+            todTurn,
+            todScore,
+            customTod,
             onDiceRoll: (roll) => {
               setDiceRoll(roll);
               spawnFx('🔥', 4);
               sendJson({ type: 'game-dice', roll });
+            },
+            onTodResult: (completed) => {
+              const targetPlayer = todCard?.forPlayer ?? todTurn;
+              const nextScore = completed
+                ? {
+                    a: todScore.a + (targetPlayer === 'A' ? 1 : 0),
+                    b: todScore.b + (targetPlayer === 'B' ? 1 : 0)
+                  }
+                : todScore;
+              const nextTurn: 'A' | 'B' = targetPlayer === 'A' ? 'B' : 'A';
+              setTodCard(null);
+              setTodTurn(nextTurn);
+              setTodScore(nextScore);
+              if (completed) spawnFx('🔥', 4);
+              sendJson({ type: 'game-tod-result', completed, nextTurn, score: nextScore });
+            },
+            onAddCustomTod: (kind, text) => {
+              const next = [{ id: randomId(), kind, text }, ...customTodRef.current];
+              customTodRef.current = next;
+              setCustomTod(next);
+              void idbPut('kv', 'customTod', next);
+              if (adultLocalRef.current && adultPartnerRef.current) {
+                sendJson({ type: 'game-tod-custom', items: next });
+              }
+            },
+            onRemoveCustomTod: (id) => {
+              const next = customTodRef.current.filter((x) => x.id !== id);
+              customTodRef.current = next;
+              setCustomTod(next);
+              void idbPut('kv', 'customTod', next);
+              if (adultLocalRef.current && adultPartnerRef.current) {
+                sendJson({ type: 'game-tod-custom', items: next });
+              }
             },
             onTttMove: (idx) => {
               const next = applyTttMove(tttState, idx, roleRef.current);
@@ -2121,7 +2186,14 @@ export function App() {
             },
             onTodDraw: (card) => {
               setTodCard(card);
-              sendJson({ type: 'game-tod', kind: card.kind, text: card.text, spicy: card.spicy });
+              sendJson({
+                type: 'game-tod',
+                kind: card.kind,
+                text: card.text,
+                spicy: card.spicy,
+                forPlayer: card.forPlayer,
+                custom: card.custom
+              });
             },
             onTotPick: (pick) => {
               const alreadyMatched = Boolean(totMyRef.current && totPartnerRef.current);

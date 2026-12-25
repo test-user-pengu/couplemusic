@@ -26,6 +26,14 @@ export interface TodCard {
   kind: 'Truth' | 'Dare';
   text: string;
   spicy: boolean;
+  forPlayer?: 'A' | 'B';
+  custom?: boolean;
+}
+
+export interface CustomTodPrompt {
+  id: string;
+  kind: 'Truth' | 'Dare';
+  text: string;
 }
 
 export interface GamesPanelProps {
@@ -52,7 +60,13 @@ export interface GamesPanelProps {
   doodleIncomingSeg: DoodleSegment | null;
   doodleClearTick: number;
   diceRoll: LoveDiceRoll | null;
+  todTurn: 'A' | 'B';
+  todScore: { a: number; b: number };
+  customTod: CustomTodPrompt[];
   onDiceRoll: (roll: LoveDiceRoll) => void;
+  onTodResult: (completed: boolean) => void;
+  onAddCustomTod: (kind: 'Truth' | 'Dare', text: string) => void;
+  onRemoveCustomTod: (id: string) => void;
   onTttMove: (index: number) => void;
   onTttReset: () => void;
   onC4Drop: (col: number) => void;
@@ -82,6 +96,8 @@ export function GamesPanel(props: GamesPanelProps) {
   const [game, setGame] = useState<GameKind>('ttt');
   const [spicyMode, setSpicyMode] = useState(false);
   const [seenTod, setSeenTod] = useState<Record<string, number[]>>({});
+  const [customTodText, setCustomTodText] = useState('');
+  const [customTodKind, setCustomTodKind] = useState<'Truth' | 'Dare'>('Truth');
   const useSpicy = props.adultUnlocked && spicyMode;
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
@@ -106,7 +122,10 @@ export function GamesPanel(props: GamesPanelProps) {
 
   const drawTod = (kind: 'Truth' | 'Dare', spicy: boolean) => {
     const key = `${kind}-${spicy ? '18' : 'sfw'}`;
-    const pool =
+    const customPool = spicy
+      ? props.customTod.filter((c) => c.kind === kind).map((c) => c.text)
+      : [];
+    const basePool =
       kind === 'Truth'
         ? spicy
           ? TRUTHS_ADULT
@@ -114,13 +133,20 @@ export function GamesPanel(props: GamesPanelProps) {
         : spicy
           ? DARES_ADULT
           : DARES_SFW;
+    const pool = [...customPool, ...basePool];
     const used = seenTod[key] ?? [];
     const remaining = pool.map((_, i) => i).filter((i) => !used.includes(i));
     const fresh = remaining.length > 0 ? remaining : pool.map((_, i) => i);
     const pickIdx = fresh[Math.floor(Math.random() * fresh.length)];
     const nextUsed = remaining.length > 0 ? [...used, pickIdx] : [pickIdx];
     setSeenTod((prev) => ({ ...prev, [key]: nextUsed }));
-    props.onTodDraw({ kind, text: pool[pickIdx], spicy });
+    props.onTodDraw({
+      kind,
+      text: pool[pickIdx],
+      spicy,
+      forPlayer: props.todTurn,
+      custom: pickIdx < customPool.length
+    });
   };
 
   return (
@@ -315,37 +341,121 @@ export function GamesPanel(props: GamesPanelProps) {
 
       {game === 'tod' && (
         <>
-          <div className="row" style={{ justifyContent: 'center' }}>
-            <button className="small" onClick={() => drawTod('Truth', false)}>
-              💭 Truth
-            </button>
-            <button className="small" onClick={() => drawTod('Dare', false)}>
-              ✨ Dare
-            </button>
+          <div className="row between">
+            <span className="muted">
+              Turn: <strong>{props.todTurn === props.role ? 'Your turn' : 'Partner’s turn'}</strong>
+            </span>
+            <span className="mono">♥ {props.todScore.a} – {props.todScore.b} ★</span>
+          </div>
+
+          <div className="row between">
+            <span className="mono">
+              Deck: {props.adultUnlocked && spicyMode ? '18+ Bold' : 'Sweet'} ({props.customTod.length} custom)
+            </span>
             {props.adultUnlocked && (
-              <>
-                <button className="danger small" onClick={() => drawTod('Truth', true)}>
-                  🔥 18+ Truth
-                </button>
-                <button className="danger small" onClick={() => drawTod('Dare', true)}>
-                  🔥 18+ Dare
-                </button>
-              </>
+              <button
+                className={spicyMode ? 'danger small' : 'ghost small'}
+                onClick={() => setSpicyMode((v) => !v)}
+              >
+                {spicyMode ? '🔥 18+ ON' : '🔥 18+ Mode'}
+              </button>
             )}
           </div>
-          {props.todCard ? (
-            <div className="safety-box" style={{ fontSize: '0.92rem', fontFamily: 'inherit', letterSpacing: 0 }}>
-              <strong style={{ color: 'var(--accent)' }}>
-                {props.todCard.spicy ? '🔥 18+ ' : ''}
-                {props.todCard.kind}
-              </strong>
-              <br />
-              {props.todCard.text}
+
+          <div className="tod-card-stage">
+            {props.todCard ? (
+              <div className={`tod-card ${props.todCard.spicy ? 'spicy' : ''}`} key={`${props.todCard.kind}-${props.todCard.text}`}>
+                <div className="tod-badge">
+                  {props.todCard.spicy ? '🔥 18+ ' : '💗 '}
+                  {props.todCard.kind.toUpperCase()}
+                  {props.todCard.custom ? ' · CUSTOM' : ''}
+                </div>
+                <div className="tod-text">{props.todCard.text}</div>
+                <div className="mono">
+                  For: {props.todCard.forPlayer === props.role ? 'You' : props.todCard.forPlayer ? 'Partner' : 'Either'}
+                </div>
+              </div>
+            ) : (
+              <div className="tod-card">
+                <div className="tod-badge">💗 READY</div>
+                <div className="tod-text">Tap Truth or Dare below to draw a card!</div>
+              </div>
+            )}
+          </div>
+
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <button style={{ flex: 1 }} onClick={() => drawTod('Truth', useSpicy)}>
+              💭 Draw Truth
+            </button>
+            <button style={{ flex: 1 }} className={useSpicy ? 'danger' : ''} onClick={() => drawTod('Dare', useSpicy)}>
+              ✨ Draw Dare
+            </button>
+          </div>
+
+          {props.todCard && (
+            <div className="row" style={{ flexWrap: 'nowrap' }}>
+              <button style={{ flex: 1 }} className="small" onClick={() => props.onTodResult(true)}>
+                ✅ Done (+1)
+              </button>
+              <button style={{ flex: 1 }} className="ghost small" onClick={() => props.onTodResult(false)}>
+                ⏭ Skip Turn
+              </button>
             </div>
-          ) : (
-            <p className="muted" style={{ textAlign: 'center' }}>
-              Draw a card — the same prompt shows on both phones!
-            </p>
+          )}
+
+          {props.adultUnlocked && (
+            <details style={{ marginTop: 4 }}>
+              <summary className="muted" style={{ cursor: 'pointer' }}>
+                + Add your own private prompts ({props.customTod.length})
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                <div className="row" style={{ flexWrap: 'nowrap' }}>
+                  <button
+                    className={customTodKind === 'Truth' ? 'small' : 'ghost small'}
+                    onClick={() => setCustomTodKind('Truth')}
+                  >
+                    Truth
+                  </button>
+                  <button
+                    className={customTodKind === 'Dare' ? 'small' : 'ghost small'}
+                    onClick={() => setCustomTodKind('Dare')}
+                  >
+                    Dare
+                  </button>
+                </div>
+                <div className="row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    type="text"
+                    placeholder={`Write a private ${customTodKind.toLowerCase()}…`}
+                    value={customTodText}
+                    onChange={(e) => setCustomTodText(e.target.value)}
+                  />
+                  <button
+                    className="small"
+                    disabled={!customTodText.trim()}
+                    onClick={() => {
+                      props.onAddCustomTod(customTodKind, customTodText.trim());
+                      setCustomTodText('');
+                    }}
+                  >
+                    Add
+                  </button>
+                </div>
+                <span className="mono">Saved only in your private IndexedDB &amp; synced E2E P2P (never on GitHub).</span>
+                {props.customTod.map((c) => (
+                  <div key={c.id} className="track-item">
+                    <div className="track-meta">
+                      <div className="track-sub" style={{ whiteSpace: 'normal' }}>
+                        <strong>{c.kind}:</strong> {c.text}
+                      </div>
+                    </div>
+                    <button className="ghost small" onClick={() => props.onRemoveCustomTod(c.id)}>
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
         </>
       )}
