@@ -97,8 +97,8 @@ export function GamesPanel(props: GamesPanelProps) {
   const [game, setGame] = useState<GameKind>('ttt');
   const [spicyMode, setSpicyMode] = useState(false);
   const [seenTod, setSeenTod] = useState<Record<string, number[]>>({});
-  const [customTodText, setCustomTodText] = useState('');
-  const [customTodKind, setCustomTodKind] = useState<'Truth' | 'Dare'>('Truth');
+  const [customTruthText, setCustomTruthText] = useState('');
+  const [customDareText, setCustomDareText] = useState('');
   const useSpicy = props.adultUnlocked && spicyMode;
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
@@ -409,37 +409,53 @@ export function GamesPanel(props: GamesPanelProps) {
               <summary className="muted" style={{ cursor: 'pointer' }}>
                 + Add your own private prompts ({props.customTod.length})
               </summary>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-                <div className="row" style={{ flexWrap: 'nowrap' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <strong style={{ fontSize: '0.82rem', color: 'var(--accent)' }}>Add Truths</strong>
+                  <textarea
+                    placeholder="Paste one truth per line (1., -, • automatically stripped)…"
+                    value={customTruthText}
+                    onChange={(e) => setCustomTruthText(e.target.value)}
+                  />
                   <button
-                    className={customTodKind === 'Truth' ? 'small' : 'ghost small'}
-                    onClick={() => setCustomTodKind('Truth')}
+                    className="small"
+                    disabled={!customTruthText.trim()}
+                    onClick={() => {
+                      const parsed = parseBulkTodPrompts(customTruthText, 'Truth').map((p) => ({
+                        kind: 'Truth' as const,
+                        text: p.text
+                      }));
+                      if (parsed.length > 0) props.onAddCustomTod(parsed);
+                      setCustomTruthText('');
+                    }}
                   >
-                    Truth
-                  </button>
-                  <button
-                    className={customTodKind === 'Dare' ? 'small' : 'ghost small'}
-                    onClick={() => setCustomTodKind('Dare')}
-                  >
-                    Dare
+                    + Add {parseBulkTodPrompts(customTruthText, 'Truth').length || ''} Truth(s)
                   </button>
                 </div>
-                <textarea
-                  placeholder={`Paste one per line (or mix with "Truths:" / "Dares:" headers, or "T: ..." / "D: ...")`}
-                  value={customTodText}
-                  onChange={(e) => setCustomTodText(e.target.value)}
-                />
-                <button
-                  className="small"
-                  disabled={!customTodText.trim()}
-                  onClick={() => {
-                    const parsed = parseBulkTodPrompts(customTodText, customTodKind);
-                    if (parsed.length > 0) props.onAddCustomTod(parsed);
-                    setCustomTodText('');
-                  }}
-                >
-                  + Import {parseBulkTodPrompts(customTodText, customTodKind).length || ''} Prompt(s)
-                </button>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <strong style={{ fontSize: '0.82rem', color: 'var(--accent)' }}>Add Dares</strong>
+                  <textarea
+                    placeholder="Paste one dare per line (1., -, • automatically stripped)…"
+                    value={customDareText}
+                    onChange={(e) => setCustomDareText(e.target.value)}
+                  />
+                  <button
+                    className="danger small"
+                    disabled={!customDareText.trim()}
+                    onClick={() => {
+                      const parsed = parseBulkTodPrompts(customDareText, 'Dare').map((p) => ({
+                        kind: 'Dare' as const,
+                        text: p.text
+                      }));
+                      if (parsed.length > 0) props.onAddCustomTod(parsed);
+                      setCustomDareText('');
+                    }}
+                  >
+                    + Add {parseBulkTodPrompts(customDareText, 'Dare').length || ''} Dare(s)
+                  </button>
+                </div>
+
                 <span className="mono">Saved only in your private IndexedDB &amp; synced E2E P2P (never on GitHub).</span>
                 {props.customTod.map((c) => (
                   <div key={c.id} className="track-item">
