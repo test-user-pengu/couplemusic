@@ -62,10 +62,6 @@ interface FunViewProps {
 
 export function FunView(props: FunViewProps) {
   const [subTab, setSubTab] = useState<FunTab>('stickers');
-  const [stickerSearch, setStickerSearch] = useState('');
-  const [selectedPack, setSelectedPack] = useState('All');
-  const [manageMode, setManageMode] = useState(false);
-
   const [adultSearch, setAdultSearch] = useState('');
   const [adultPack, setAdultPack] = useState('All');
   const [adultManage, setAdultManage] = useState(false);
@@ -81,26 +77,12 @@ export function FunView(props: FunViewProps) {
   const [giphyErr, setGiphyErr] = useState('');
 
   const adultUnlocked = props.adultLocalOn && props.adultPartnerOn;
-  const normalStickers = useMemo(() => props.stickers.filter((s) => !s.adult), [props.stickers]);
   const adultStickers = useMemo(() => props.stickers.filter((s) => s.adult), [props.stickers]);
 
-  const normalPacks = useMemo(
-    () => ['All', ...Array.from(new Set(normalStickers.map((s) => s.pack || 'Custom')))],
-    [normalStickers]
-  );
   const adultPacks = useMemo(
     () => ['All', ...Array.from(new Set(adultStickers.map((s) => s.pack || 'Private')))],
     [adultStickers]
   );
-
-  const filteredNormal = useMemo(() => {
-    const q = stickerSearch.trim().toLowerCase();
-    return normalStickers.filter((s) => {
-      if (selectedPack !== 'All' && (s.pack || 'Custom') !== selectedPack) return false;
-      if (!q) return true;
-      return s.name.toLowerCase().includes(q) || (s.pack || '').toLowerCase().includes(q);
-    });
-  }, [normalStickers, selectedPack, stickerSearch]);
 
   const filteredAdult = useMemo(() => {
     const q = adultSearch.trim().toLowerCase();
@@ -179,89 +161,9 @@ export function FunView(props: FunViewProps) {
                 </button>
               ))}
             </div>
-          </section>
-
-          <section className="card">
-            <div className="row between">
-              <h2>Sticker Picker ({normalStickers.length})</h2>
-              <button className="ghost small" onClick={() => setManageMode((v) => !v)}>
-                {manageMode ? 'Done' : 'Manage'}
-              </button>
-            </div>
-            <div className="row">
-              <label className="file-btn small">
-                + Import .wastickers / .zip
-                <input
-                  type="file"
-                  accept=".wastickers,.zip,application/zip"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) props.onImportPack(f, false);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-              <label className="file-btn ghost small">
-                + Add Images
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*"
-                  onChange={(e) => {
-                    if (e.target.files?.length) props.onImportStickers(e.target.files, false);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            </div>
-            <input
-              type="text"
-              placeholder="Search stickers or pack name…"
-              value={stickerSearch}
-              onChange={(e) => setStickerSearch(e.target.value)}
-            />
-            {normalPacks.length > 1 && (
-              <div className="chip-row">
-                {normalPacks.map((p) => (
-                  <button
-                    key={p}
-                    className={selectedPack === p ? 'chip active' : 'chip'}
-                    onClick={() => setSelectedPack(p)}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            )}
-            {filteredNormal.length === 0 ? (
-              <p className="muted">Tap a sticker to flash it on both screens. Import a WhatsApp `.wastickers` pack or images to start.</p>
-            ) : (
-              <div className="wa-sticker-grid">
-                {filteredNormal.map((s) => (
-                  <div
-                    key={s.id}
-                    className="wa-sticker-cell"
-                    onClick={() => {
-                      if (!manageMode) props.onTapSticker(s);
-                    }}
-                    title={s.name}
-                  >
-                    <img src={s.url} alt={s.name} loading="lazy" />
-                    {manageMode && (
-                      <button
-                        className="wa-del-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          props.onDeleteSticker(s.id);
-                        }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <p className="muted">
+              For live normal stickers &amp; GIFs use the <strong>GIFs</strong> tab (GIPHY). Your private <strong>.wastickers</strong> packs live solely inside the <strong>🔥 18+</strong> tab.
+            </p>
           </section>
         </>
       )}
