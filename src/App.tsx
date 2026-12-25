@@ -223,6 +223,7 @@ export function App() {
   const bufferingTimerRef = useRef<number | null>(null);
   const lastPlayStartTsRef = useRef(0);
   const lastDriftCheckTsRef = useRef(0);
+  const lastPosStateTsRef = useRef(0);
   const [currentHash, setCurrentHash] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
@@ -550,17 +551,22 @@ export function App() {
     const waitMs = state.targetSharedTimeMs - sharedNow();
     const startNow = () => {
       const targetSec = computeExpectedPositionSec(state, sharedNow(), manualDelayRef.current);
-      audio.playbackRate = 1;
-      setRate(1);
+      if (audio.playbackRate !== 1) {
+        audio.playbackRate = 1;
+        setRate(1);
+      }
       const runPlay = () => {
         if (syncStateRef.current?.seq !== state.seq || syncStateRef.current.action !== 'play') {
           finishFlag();
           return;
         }
-        if (Math.abs(audio.currentTime - targetSec) > 0.2) {
+        // Avoid flushing Chrome's audio buffer when starting near 0s or already close.
+        const needsSeek =
+          !(targetSec <= 0.6 && audio.currentTime <= 0.6) &&
+          Math.abs(audio.currentTime - targetSec) > 0.35;
+        if (needsSeek) {
           audio.currentTime = targetSec;
         }
-        audio.preservesPitch = true;
         audio
           .play()
           .then(() => {
@@ -1850,11 +1856,19 @@ export function App() {
           const cur = e.currentTarget.currentTime;
           const dur = e.currentTarget.duration;
           setCurrentSec(cur);
-          if ('mediaSession' in navigator && Number.isFinite(dur) && dur > 0 && cur <= dur) {
+          const now = Date.now();
+          if (
+            now - lastPosStateTsRef.current >= 3000 &&
+            'mediaSession' in navigator &&
+            Number.isFinite(dur) &&
+            dur > 0 &&
+            cur <= dur
+          ) {
+            lastPosStateTsRef.current = now;
             try {
               navigator.mediaSession.setPositionState({
                 duration: dur,
-                playbackRate: e.currentTarget.playbackRate || 1,
+                playbackRate: 1,
                 position: cur
               });
             } catch {
@@ -1883,7 +1897,7 @@ export function App() {
         }}
         onEnded={() => stepPlaylist('next')}
         onPlay={() => {
-          if (audioCtxRef.current?.state === 'suspended') {
+          if (prefsRef.current.liveFreqViz && audioCtxRef.current?.state === 'suspended') {
             void audioCtxRef.current.resume().catch(() => undefined);
           }
           setIsPlaying(true);
@@ -2508,9 +2522,13 @@ export function App() {
             setCustomBgUrl(null);
           }}
           onBgDimChange={(bgDim) => void savePrefs({ ...prefs, bgDim })}
-          onLiveFreqVizChange={(liveFreqViz) =>
-            void savePrefs({ ...prefs, liveFreqViz, liveFreqVizSetByUser: true })
-          }
+          onLiveFreqVizChange={(liveFreqViz) => {
+            void savePrefs({ ...prefs, liveFreqViz, liveFreqVizSetByUser: true }).then(() => {
+              if (!liveFreqViz && mediaSourceRef.current) {
+                setStatus('Refresh once to fully detach Web Audio');
+              }
+            });
+          }}
           onMsgChimeChange={(msgChime) => void savePrefs({ ...prefs, msgChime })}
           onHideAdultChange={(hideAdultSection) => void savePrefs({ ...prefs, hideAdultSection })}
           onTestChime={() => {
