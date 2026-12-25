@@ -37,10 +37,19 @@ export interface CustomTodPrompt {
   text: string;
 }
 
+export interface ActivePunishment {
+  from: 'you' | 'partner';
+  game: string;
+  text: string;
+}
+
 export interface GamesPanelProps {
   role: PeerRole;
   connected: boolean;
   adultUnlocked: boolean;
+  activePunishment: ActivePunishment | null;
+  onSendPunishment: (game: string, text: string) => void;
+  onPunishmentDone: () => void;
   ttt: TttState;
   c4: C4State;
   memory: MemoryGameState;
@@ -99,6 +108,7 @@ export function GamesPanel(props: GamesPanelProps) {
   const [seenTod, setSeenTod] = useState<Record<string, number[]>>({});
   const [customTruthText, setCustomTruthText] = useState('');
   const [customDareText, setCustomDareText] = useState('');
+  const [punishText, setPunishText] = useState('');
   const useSpicy = props.adultUnlocked && spicyMode;
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
@@ -120,6 +130,25 @@ export function GamesPanel(props: GamesPanelProps) {
   const likelyPool = useSpicy ? MOST_LIKELY_ADULT : MOST_LIKELY_PROMPTS;
   const likelyPrompt = likelyPool[props.likelyIdx % likelyPool.length];
   const likelyRevealed = Boolean(props.likelyMyPick && props.likelyPartnerPick);
+
+  const memDone = props.memory.matched.length === props.memory.cards.length;
+  const memWinner =
+    memDone && props.memory.scoreA !== props.memory.scoreB
+      ? props.memory.scoreA > props.memory.scoreB
+        ? 'A'
+        : 'B'
+      : null;
+
+  const wonCurrentGame: string | null =
+    game === 'ttt' && props.ttt.winner === props.role
+      ? 'Tic Tac Toe'
+      : game === 'c4' && props.c4.winner === props.role
+        ? 'Connect 4'
+        : game === 'rps' && rpsWinner === props.role
+          ? 'RPS'
+          : game === 'memory' && memWinner === props.role
+            ? 'Memory Match'
+            : null;
 
   const drawTod = (kind: 'Truth' | 'Dare', spicy: boolean) => {
     const key = `${kind}-${spicy ? '18' : 'sfw'}`;
@@ -580,6 +609,46 @@ export function GamesPanel(props: GamesPanelProps) {
             🎲 Roll Love Dice
           </button>
         </>
+      )}
+      {props.activePunishment && (
+        <div className="tod-card spicy" style={{ minHeight: 'auto', padding: '12px' }}>
+          <div className="tod-badge">
+            🏆 {props.activePunishment.game.toUpperCase()} PUNISHMENT ·{' '}
+            {props.activePunishment.from === 'partner' ? 'FOR YOU' : 'SENT TO PARTNER'}
+          </div>
+          <div className="tod-text" style={{ fontSize: '0.94rem' }}>
+            {props.activePunishment.text}
+          </div>
+          <button className="small" onClick={props.onPunishmentDone}>
+            {props.activePunishment.from === 'partner' ? '✅ Done!' : 'Clear'}
+          </button>
+        </div>
+      )}
+
+      {wonCurrentGame && !props.activePunishment && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 12, border: '1px dashed var(--accent)', background: 'rgba(255, 92, 147, 0.08)' }}>
+          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--accent)' }}>
+            🏆 You won {wonCurrentGame}! Assign a task / punishment:
+          </span>
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <input
+              type="text"
+              placeholder="Write loser’s punishment or dare…"
+              value={punishText}
+              onChange={(e) => setPunishText(e.target.value)}
+            />
+            <button
+              className="danger small"
+              disabled={!punishText.trim()}
+              onClick={() => {
+                props.onSendPunishment(wonCurrentGame, punishText.trim());
+                setPunishText('');
+              }}
+            >
+              Send
+            </button>
+          </div>
+        </div>
       )}
     </section>
   );

@@ -14,7 +14,7 @@ import { PlayerView } from './components/PlayerView';
 import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
 import { WatchView } from './components/WatchView';
-import type { CustomTodPrompt, TodCard } from './components/GamesPanel';
+import type { ActivePunishment, CustomTodPrompt, TodCard } from './components/GamesPanel';
 import type { DoodleSegment } from './components/DoodleGame';
 import {
   applyTttMove,
@@ -280,6 +280,7 @@ export function App() {
   const [doodleIncomingSeg, setDoodleIncomingSeg] = useState<DoodleSegment | null>(null);
   const [doodleClearTick, setDoodleClearTick] = useState(0);
   const [diceRoll, setDiceRoll] = useState<LoveDiceRoll | null>(null);
+  const [activePunishment, setActivePunishment] = useState<ActivePunishment | null>(null);
 
   const tracksByHash = useMemo(() => {
     const map = new Map<string, TrackMeta>();
@@ -1027,6 +1028,27 @@ export function App() {
         setDiceRoll(msg.roll);
         spawnFx('🔥', 4);
         playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      case 'game-punish': {
+        let plain = msg.text ?? '';
+        if (msg.box && sharedAesRef.current) {
+          plain = (await decryptText(sharedAesRef.current, msg.box).catch(() => '')) || '';
+        }
+        if (!plain) return;
+        setActivePunishment({ from: 'partner', game: msg.game, text: plain });
+        showFlashChat({
+          id: randomId(),
+          from: 'partner',
+          text: `🏆 ${msg.game} punishment: ${plain}`,
+          anim: pickRandomChatAnim()
+        });
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        spawnFx('😈', 5);
+        return;
+      }
+      case 'game-punish-done':
+        setActivePunishment(null);
+        spawnFx('✅', 3);
         return;
     }
   };
@@ -2087,6 +2109,22 @@ export function App() {
             role,
             connected,
             adultUnlocked: hidePrivateMetadata,
+            activePunishment,
+            onSendPunishment: (game, text) => {
+              setActivePunishment({ from: 'you', game, text });
+              void (async () => {
+                if (sharedAesRef.current && isTransportOpen()) {
+                  const box = await encryptText(sharedAesRef.current, text);
+                  sendJson({ type: 'game-punish', game, box });
+                } else {
+                  sendJson({ type: 'game-punish', game, text });
+                }
+              })();
+            },
+            onPunishmentDone: () => {
+              setActivePunishment(null);
+              sendJson({ type: 'game-punish-done' });
+            },
             ttt: tttState,
             rpsMyPick,
             rpsPartnerPick,

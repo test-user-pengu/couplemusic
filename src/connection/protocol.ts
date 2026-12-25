@@ -60,7 +60,9 @@ export type P2PMessage =
   | { type: 'game-doodle-seg'; seg: DoodleSegment }
   | { type: 'game-doodle-clear' }
   | { type: 'game-doodle-guess'; guess: string }
-  | { type: 'game-dice'; roll: LoveDiceRoll };
+  | { type: 'game-dice'; roll: LoveDiceRoll }
+  | { type: 'game-punish'; game: string; box?: EncryptedBox; text?: string }
+  | { type: 'game-punish-done' };
 
 export function parseP2PMessage(raw: string): P2PMessage | null {
   try {
