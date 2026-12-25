@@ -2,7 +2,7 @@ import type { PlaylistState, TrackMeta } from '../library/db';
 import type { EncryptedBox } from '../security/crypto';
 import type { GestureId } from '../fun/gestures';
 import type { ChatAnimId } from '../fun/themes';
-import type { RpsChoice, TttState, C4State, MemoryGameState } from '../games/gameLogic';
+import type { RpsChoice, TttState, C4State, MemoryGameState, LoveDiceRoll } from '../games/gameLogic';
 import type { DoodleSegment } from '../components/DoodleGame';
 import type { SyncState } from '../sync/syncEngine';
 import type { WatchQueueItem, YouTubeSyncState } from '../watch/youtube';
@@ -57,7 +57,8 @@ export type P2PMessage =
   | { type: 'game-doodle-start'; word: string }
   | { type: 'game-doodle-seg'; seg: DoodleSegment }
   | { type: 'game-doodle-clear' }
-  | { type: 'game-doodle-guess'; guess: string };
+  | { type: 'game-doodle-guess'; guess: string }
+  | { type: 'game-dice'; roll: LoveDiceRoll };
 
 export function parseP2PMessage(raw: string): P2PMessage | null {
   try {

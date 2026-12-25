@@ -24,6 +24,7 @@ import {
   initialTttState,
   resolveRps,
   type C4State,
+  type LoveDiceRoll,
   type MemoryGameState,
   type RpsChoice,
   type TttState
@@ -274,6 +275,7 @@ export function App() {
   const [doodleLastGuess, setDoodleLastGuess] = useState<{ text: string; correct: boolean } | null>(null);
   const [doodleIncomingSeg, setDoodleIncomingSeg] = useState<DoodleSegment | null>(null);
   const [doodleClearTick, setDoodleClearTick] = useState(0);
+  const [diceRoll, setDiceRoll] = useState<LoveDiceRoll | null>(null);
 
   const tracksByHash = useMemo(() => {
     const map = new Map<string, TrackMeta>();
@@ -997,6 +999,12 @@ export function App() {
         playMessageChime(prefsRef.current.msgChime, calmRef.current);
         return;
       }
+      case 'game-dice':
+        if (!(adultLocalRef.current && adultPartnerRef.current)) return;
+        setDiceRoll(msg.roll);
+        spawnFx('🔥', 4);
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
     }
   };
 
@@ -2069,6 +2077,12 @@ export function App() {
             doodleLastGuess,
             doodleIncomingSeg,
             doodleClearTick,
+            diceRoll,
+            onDiceRoll: (roll) => {
+              setDiceRoll(roll);
+              spawnFx('🔥', 4);
+              sendJson({ type: 'game-dice', roll });
+            },
             onTttMove: (idx) => {
               const next = applyTttMove(tttState, idx, roleRef.current);
               setTttState(next);

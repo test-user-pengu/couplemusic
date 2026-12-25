@@ -85,14 +85,26 @@ export const TRUTHS_ADULT = [
   'What is something I wear that drives you crazy?',
   'What is your favorite place for us to kiss?',
   'Which fantasy of ours do you want to try next?',
-  'What text from me instantly turns you on?'
+  'What text from me instantly turns you on?',
+  'What is the boldest thing you’ve thought about me today?',
+  'Slow and romantic, or fast and passionate?',
+  'Which part of my body do you miss touching the most?',
+  'Where is the riskiest place we’ve wanted to kiss?',
+  'What compliment from me makes you melt instantly?',
+  'Describe our ideal midnight hotel room vibe in one line.'
 ];
 
 export const DARES_ADULT = [
   'Send your boldest flirty emoji combo right now.',
   'Write a secret hold-to-reveal message I have to unlock.',
   'Send your favorite sticker from the 18+ tab.',
-  'Describe what you would do first if I were right next to you.'
+  'Describe what you would do first if I were right next to you.',
+  'Type the exact 3 words you want whispered in your ear next time we meet.',
+  'Give me a nickname only allowed after midnight.',
+  'Pick a slow song, dedicate it with something spicy, and play it.',
+  'Send a "next time I see you…" promise in Secret Messages.',
+  'Rate how much you miss me right now from 1 to 10 (and explain why).',
+  'Tell me one thing we have to do on our very next night alone.'
 ];
 
 export interface ThisOrThatQuestion {
@@ -219,3 +231,41 @@ export const DOODLE_WORDS = [
   'Umbrella', 'Ring', 'Ice Cream', 'Star', 'Rose', 'Cat',
   'Crown', 'Butterfly', 'Boat', 'Headphones'
 ];
+
+// --- Dual-consent 18+ spicy extras (only shown while BOTH phones toggle 18+ ON) ---
+export const THIS_OR_THAT_ADULT: ThisOrThatQuestion[] = [
+  { id: 100, a: 'Lights off 🌑', b: 'Candlelight glow 🕯️' },
+  { id: 101, a: 'Neck kisses 🔥', b: 'Slow whispers 💭' },
+  { id: 102, a: 'Take control 😈', b: 'Let me lead 💋' },
+  { id: 103, a: 'Morning cuddles ☀️', b: '3 AM passion 🌙' },
+  { id: 104, a: 'Teasing build-up 😉', b: 'Right now, no waiting 🔥' },
+  { id: 105, a: 'Slow playlist mood 🎶', b: 'Complete silence 🤫' }
+];
+
+export const MOST_LIKELY_ADULT: string[] = [
+  'Who sends the spicier late-night text first?',
+  'Who loses self-control faster when we’re alone?',
+  'Who initiates the next midnight kiss?',
+  'Who gets jealous fastest in a cute way?',
+  'Who picks the bolder dare every single time?',
+  'Who stays up late thinking about the other?'
+];
+
+export const DICE_ACTIONS = ['Kiss', 'Whisper to', 'Massage', 'Hold', 'Trace softly on', 'Tease'];
+export const DICE_SPOTS = ['Neck', 'Hand', 'Cheek', 'Shoulder', 'Waist', 'Lips'];
+export const DICE_TIMES = ['10 sec', '20 sec', '30 sec', '1 min'];
+
+export interface LoveDiceRoll {
+  action: string;
+  spot: string;
+  time: string;
+}
+
+export function rollLoveDice(rand: () => number = Math.random): LoveDiceRoll {
+  const pick = <T,>(arr: T[]) => arr[Math.min(arr.length - 1, Math.floor(rand() * arr.length))];
+  return {
+    action: pick(DICE_ACTIONS),
+    spot: pick(DICE_SPOTS),
+    time: pick(DICE_TIMES)
+  };
+}

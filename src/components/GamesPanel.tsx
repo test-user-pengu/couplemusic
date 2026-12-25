@@ -4,19 +4,23 @@ import {
   C4_COLS,
   DARES_ADULT,
   DARES_SFW,
+  MOST_LIKELY_ADULT,
   MOST_LIKELY_PROMPTS,
   resolveRps,
+  rollLoveDice,
   THIS_OR_THAT,
+  THIS_OR_THAT_ADULT,
   TRUTHS_ADULT,
   TRUTHS_SFW,
   type C4State,
+  type LoveDiceRoll,
   type MemoryGameState,
   type RpsChoice,
   type TttState
 } from '../games/gameLogic';
 import { DoodleGame, type DoodleSegment } from './DoodleGame';
 
-type GameKind = 'ttt' | 'c4' | 'doodle' | 'memory' | 'rps' | 'tod' | 'tot' | 'likely';
+type GameKind = 'ttt' | 'c4' | 'doodle' | 'memory' | 'rps' | 'tod' | 'tot' | 'likely' | 'dice';
 
 export interface TodCard {
   kind: 'Truth' | 'Dare';
@@ -47,6 +51,8 @@ export interface GamesPanelProps {
   doodleLastGuess: { text: string; correct: boolean } | null;
   doodleIncomingSeg: DoodleSegment | null;
   doodleClearTick: number;
+  diceRoll: LoveDiceRoll | null;
+  onDiceRoll: (roll: LoveDiceRoll) => void;
   onTttMove: (index: number) => void;
   onTttReset: () => void;
   onC4Drop: (col: number) => void;
@@ -74,6 +80,8 @@ const RPS_EMOJI: Record<RpsChoice, string> = {
 
 export function GamesPanel(props: GamesPanelProps) {
   const [game, setGame] = useState<GameKind>('ttt');
+  const [spicyMode, setSpicyMode] = useState(false);
+  const useSpicy = props.adultUnlocked && spicyMode;
   const myMark = props.role === 'A' ? '♥' : '★';
   const isMyTurn = props.ttt.turn === props.role && !props.ttt.winner;
   const isC4Turn = props.c4.turn === props.role && !props.c4.winner;
@@ -87,10 +95,12 @@ export function GamesPanel(props: GamesPanelProps) {
       )
     : null;
 
-  const totQ = THIS_OR_THAT[props.totIdx % THIS_OR_THAT.length];
+  const totPool = useSpicy ? THIS_OR_THAT_ADULT : THIS_OR_THAT;
+  const totQ = totPool[props.totIdx % totPool.length];
   const totRevealed = Boolean(props.totMyPick && props.totPartnerPick);
 
-  const likelyPrompt = MOST_LIKELY_PROMPTS[props.likelyIdx % MOST_LIKELY_PROMPTS.length];
+  const likelyPool = useSpicy ? MOST_LIKELY_ADULT : MOST_LIKELY_PROMPTS;
+  const likelyPrompt = likelyPool[props.likelyIdx % likelyPool.length];
   const likelyRevealed = Boolean(props.likelyMyPick && props.likelyPartnerPick);
 
   const drawTod = (kind: 'Truth' | 'Dare', spicy: boolean) => {
@@ -123,7 +133,8 @@ export function GamesPanel(props: GamesPanelProps) {
             ['rps', 'RPS'],
             ['tod', 'Truth/Dare'],
             ['tot', 'This/That'],
-            ['likely', 'Most Likely']
+            ['likely', 'Most Likely'],
+            ...(props.adultUnlocked ? ([['dice', '🔥 Love Dice']] as Array<[GameKind, string]>) : [])
           ] as Array<[GameKind, string]>
         ).map(([id, label]) => (
           <button
@@ -336,7 +347,14 @@ export function GamesPanel(props: GamesPanelProps) {
         <>
           <div className="row between">
             <span className="muted">Do you pick the same one?</span>
-            <span className="mono">💞 Matches: {props.totMatches}</span>
+            <div className="row" style={{ gap: 6 }}>
+              {props.adultUnlocked && (
+                <button className={useSpicy ? 'danger small' : 'ghost small'} onClick={() => setSpicyMode((v) => !v)}>
+                  {useSpicy ? '🔥 Spicy ON' : '🔥 Spicy'}
+                </button>
+              )}
+              <span className="mono">💞 {props.totMatches}</span>
+            </div>
           </div>
           <div className="row" style={{ flexWrap: 'nowrap' }}>
             <button
@@ -373,6 +391,13 @@ export function GamesPanel(props: GamesPanelProps) {
 
       {game === 'likely' && (
         <>
+          {props.adultUnlocked && (
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className={useSpicy ? 'danger small' : 'ghost small'} onClick={() => setSpicyMode((v) => !v)}>
+                {useSpicy ? '🔥 Spicy Deck ON' : '🔥 Switch to Spicy'}
+              </button>
+            </div>
+          )}
           <div className="safety-box" style={{ fontSize: '0.94rem', fontFamily: 'inherit', letterSpacing: 0 }}>
             {likelyPrompt}
           </div>
@@ -405,6 +430,22 @@ export function GamesPanel(props: GamesPanelProps) {
           </p>
           <button className="ghost small" onClick={props.onLikelyNext}>
             Next Prompt →
+          </button>
+        </>
+      )}
+
+      {game === 'dice' && props.adultUnlocked && (
+        <>
+          <p className="muted" style={{ textAlign: 'center' }}>
+            Private 18+ Love Dice — roll together! Only visible while both phones have 18+ ON.
+          </p>
+          <div className="safety-box" style={{ fontSize: '1.05rem', fontFamily: 'inherit', letterSpacing: 0 }}>
+            {props.diceRoll
+              ? `🔥 ${props.diceRoll.action} · ${props.diceRoll.spot} · ${props.diceRoll.time}`
+              : 'Tap Roll to spin the dice'}
+          </div>
+          <button onClick={() => props.onDiceRoll(rollLoveDice())}>
+            🎲 Roll Love Dice
           </button>
         </>
       )}
