@@ -730,8 +730,46 @@ input[type='range'] {
 
 .segmented-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.segmented-tabs button {
+  padding: 6px 3px;
+  font-size: 0.7rem;
+}
+
+.ttt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  max-width: 240px;
+  margin: 4px auto;
+  width: 100%;
+}
+
+.ttt-cell {
+  aspect-ratio: 1;
+  font-size: 2rem;
+  background: rgba(18, 8, 19, 0.85);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0;
+}
+
+.ttt-cell.mark-a {
+  color: #ff6ca4;
+  border-color: rgba(255, 108, 164, 0.55);
+}
+
+.ttt-cell.mark-b {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.55);
+}
+
+.ttt-cell:disabled {
+  opacity: 0.92;
 }
 
 .chip-row {

@@ -14,6 +14,14 @@ import { PlayerView } from './components/PlayerView';
 import { PlaylistView } from './components/PlaylistView';
 import { SettingsView } from './components/SettingsView';
 import { WatchView } from './components/WatchView';
+import type { TodCard } from './components/GamesPanel';
+import {
+  applyTttMove,
+  initialTttState,
+  resolveRps,
+  type RpsChoice,
+  type TttState
+} from './games/gameLogic';
 import {
   shouldApplyYouTubeState,
   type WatchQueueItem,
@@ -233,6 +241,20 @@ export function App() {
   const [ytQueue, setYtQueue] = useState<WatchQueueItem[]>([]);
   const ytStateRef = useRef<YouTubeSyncState | null>(null);
   const ytQueueRef = useRef<WatchQueueItem[]>([]);
+  const [tttState, setTttState] = useState<TttState>(initialTttState);
+  const [rpsMyPick, setRpsMyPick] = useState<RpsChoice | null>(null);
+  const [rpsPartnerPick, setRpsPartnerPick] = useState<RpsChoice | null>(null);
+  const [rpsScore, setRpsScore] = useState({ a: 0, b: 0 });
+  const rpsMyRef = useRef<RpsChoice | null>(null);
+  const rpsPartnerRef = useRef<RpsChoice | null>(null);
+  const [todCard, setTodCard] = useState<TodCard | null>(null);
+  const [totIdx, setTotIdx] = useState(0);
+  const [totMyPick, setTotMyPick] = useState<'a' | 'b' | null>(null);
+  const [totPartnerPick, setTotPartnerPick] = useState<'a' | 'b' | null>(null);
+  const [totMatches, setTotMatches] = useState(0);
+  const totMyRef = useRef<'a' | 'b' | null>(null);
+  const totPartnerRef = useRef<'a' | 'b' | null>(null);
+  const totIdxRef = useRef(0);
 
   const tracksByHash = useMemo(() => {
     const map = new Map<string, TrackMeta>();
@@ -863,6 +885,55 @@ export function App() {
         ytQueueRef.current = msg.items;
         setYtQueue(msg.items);
         await idbPut('kv', 'ytQueue', msg.items);
+        return;
+      case 'game-ttt':
+        setTttState(msg.state);
+        if (msg.state.turn === roleRef.current && !msg.state.winner) {
+          playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        }
+        return;
+      case 'game-rps-pick':
+        rpsPartnerRef.current = msg.choice;
+        setRpsPartnerPick(msg.choice);
+        if (rpsMyRef.current) {
+          const w = resolveRps(
+            roleRef.current === 'A' ? rpsMyRef.current : msg.choice,
+            roleRef.current === 'A' ? msg.choice : rpsMyRef.current
+          );
+          if (w !== 'draw') {
+            setRpsScore((s) => ({ a: s.a + (w === 'A' ? 1 : 0), b: s.b + (w === 'B' ? 1 : 0) }));
+          }
+          playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        }
+        return;
+      case 'game-rps-reset':
+        rpsMyRef.current = null;
+        rpsPartnerRef.current = null;
+        setRpsMyPick(null);
+        setRpsPartnerPick(null);
+        return;
+      case 'game-tod':
+        if (msg.spicy && !(adultLocalRef.current && adultPartnerRef.current)) return;
+        setTodCard({ kind: msg.kind, text: msg.text, spicy: msg.spicy });
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      case 'game-tot-pick':
+        if (msg.idx !== totIdxRef.current) return;
+        totPartnerRef.current = msg.pick;
+        setTotPartnerPick(msg.pick);
+        if (totMyRef.current && totMyRef.current === msg.pick) {
+          setTotMatches((n) => n + 1);
+          spawnFx('💞', 5);
+        }
+        playMessageChime(prefsRef.current.msgChime, calmRef.current);
+        return;
+      case 'game-tot-next':
+        totIdxRef.current = msg.idx;
+        totMyRef.current = null;
+        totPartnerRef.current = null;
+        setTotIdx(msg.idx);
+        setTotMyPick(null);
+        setTotPartnerPick(null);
         return;
     }
   };
@@ -1913,6 +1984,80 @@ export function App() {
             sendJson({ type: 'giphy', url, title });
           }}
           lastReceivedGif={lastReceivedGif}
+          gamesProps={{
+            role,
+            connected,
+            adultUnlocked: hidePrivateMetadata,
+            ttt: tttState,
+            rpsMyPick,
+            rpsPartnerPick,
+            rpsScore,
+            todCard,
+            totIdx,
+            totMyPick,
+            totPartnerPick,
+            totMatches,
+            onTttMove: (idx) => {
+              const next = applyTttMove(tttState, idx, roleRef.current);
+              setTttState(next);
+              sendJson({ type: 'game-ttt', state: next });
+            },
+            onTttReset: () => {
+              const next: TttState = {
+                ...initialTttState(),
+                scoreA: tttState.scoreA,
+                scoreB: tttState.scoreB,
+                turn: tttState.turn === 'A' ? 'B' : 'A'
+              };
+              setTttState(next);
+              sendJson({ type: 'game-ttt', state: next });
+            },
+            onRpsPick: (choice) => {
+              rpsMyRef.current = choice;
+              setRpsMyPick(choice);
+              sendJson({ type: 'game-rps-pick', choice });
+              if (rpsPartnerRef.current) {
+                const w = resolveRps(
+                  roleRef.current === 'A' ? choice : rpsPartnerRef.current,
+                  roleRef.current === 'A' ? rpsPartnerRef.current : choice
+                );
+                if (w !== 'draw') {
+                  setRpsScore((s) => ({ a: s.a + (w === 'A' ? 1 : 0), b: s.b + (w === 'B' ? 1 : 0) }));
+                }
+              }
+            },
+            onRpsReset: () => {
+              rpsMyRef.current = null;
+              rpsPartnerRef.current = null;
+              setRpsMyPick(null);
+              setRpsPartnerPick(null);
+              sendJson({ type: 'game-rps-reset' });
+            },
+            onTodDraw: (card) => {
+              setTodCard(card);
+              sendJson({ type: 'game-tod', kind: card.kind, text: card.text, spicy: card.spicy });
+            },
+            onTotPick: (pick) => {
+              const alreadyMatched = Boolean(totMyRef.current && totPartnerRef.current);
+              totMyRef.current = pick;
+              setTotMyPick(pick);
+              sendJson({ type: 'game-tot-pick', idx: totIdxRef.current, pick });
+              if (!alreadyMatched && totPartnerRef.current === pick) {
+                setTotMatches((n) => n + 1);
+                spawnFx('💞', 5);
+              }
+            },
+            onTotNext: () => {
+              const nextIdx = totIdxRef.current + 1;
+              totIdxRef.current = nextIdx;
+              totMyRef.current = null;
+              totPartnerRef.current = null;
+              setTotIdx(nextIdx);
+              setTotMyPick(null);
+              setTotPartnerPick(null);
+              sendJson({ type: 'game-tot-next', idx: nextIdx });
+            }
+          }}
         />
       )}
 

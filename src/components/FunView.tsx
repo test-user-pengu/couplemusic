@@ -7,6 +7,7 @@ import {
   type GestureId
 } from '../fun/gestures';
 import { searchGiphy, trendingGiphy, type GiphyItem, type GiphyKind } from '../fun/giphy';
+import { GamesPanel, type GamesPanelProps } from './GamesPanel';
 
 export interface DecryptedSecret {
   id: string;
@@ -32,7 +33,7 @@ export interface ViewSticker {
   from: 'you' | 'partner';
 }
 
-type FunTab = 'stickers' | 'gifs' | 'notes' | 'adult';
+type FunTab = 'stickers' | 'gifs' | 'notes' | 'games' | 'adult';
 
 interface FunViewProps {
   connected: boolean;
@@ -43,6 +44,7 @@ interface FunViewProps {
   secrets: DecryptedSecret[];
   memories: DecryptedMemory[];
   stickers: ViewSticker[];
+  gamesProps: GamesPanelProps;
   onSendEmoji: (emoji: string) => void;
   onSendGesture: (id: GestureId) => void;
   onSendSecret: (text: string) => void;
@@ -136,6 +138,7 @@ export function FunView(props: FunViewProps) {
             ['stickers', '😍 Stickers'],
             ['gifs', '🎁 GIFs'],
             ['notes', '💌 Notes'],
+            ['games', '🎮 Games'],
             ['adult', adultUnlocked ? '🔥 18+ ON' : '🔒 18+']
           ] as Array<[FunTab, string]>
         ).map(([id, label]) => (
@@ -429,6 +432,8 @@ export function FunView(props: FunViewProps) {
           </section>
         </>
       )}
+
+      {subTab === 'games' && <GamesPanel {...props.gamesProps} />}
 
       {subTab === 'adult' && (
         <section className="card">

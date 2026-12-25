@@ -2,6 +2,7 @@ import type { PlaylistState, TrackMeta } from '../library/db';
 import type { EncryptedBox } from '../security/crypto';
 import type { GestureId } from '../fun/gestures';
 import type { ChatAnimId } from '../fun/themes';
+import type { RpsChoice, TttState } from '../games/gameLogic';
 import type { SyncState } from '../sync/syncEngine';
 import type { WatchQueueItem, YouTubeSyncState } from '../watch/youtube';
 
@@ -40,7 +41,14 @@ export type P2PMessage =
   | { type: 'delete-item'; scope: 'secret' | 'memory' | 'sticker'; id: string }
   // YouTube Watch Together
   | { type: 'yt-state'; state: YouTubeSyncState }
-  | { type: 'yt-queue'; items: WatchQueueItem[] };
+  | { type: 'yt-queue'; items: WatchQueueItem[] }
+  // Synced mini-games
+  | { type: 'game-ttt'; state: TttState }
+  | { type: 'game-rps-pick'; choice: RpsChoice }
+  | { type: 'game-rps-reset' }
+  | { type: 'game-tod'; kind: 'Truth' | 'Dare'; text: string; spicy: boolean }
+  | { type: 'game-tot-pick'; idx: number; pick: 'a' | 'b' }
+  | { type: 'game-tot-next'; idx: number };
 
 export function parseP2PMessage(raw: string): P2PMessage | null {
   try {
