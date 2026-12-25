@@ -1,10 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { QUICK_EMOJIS } from '../fun/gestures';
-import {
-  parseYouTubeInput,
-  type WatchQueueItem,
-  type YouTubeSyncState
-} from '../watch/youtube';
+import { parseVideoSource } from '../watch/mediaSource';
+import type { WatchQueueItem, YouTubeSyncState } from '../watch/youtube';
 
 interface YTPlayer {
   loadVideoById(videoId: string, startSeconds?: number): void;
@@ -62,7 +59,7 @@ interface WatchViewProps {
   syncState: YouTubeSyncState | null;
   queue: WatchQueueItem[];
   sharedNow: () => number;
-  onBroadcastAction: (action: YouTubeSyncState['action'], videoId: string, posSec: number) => void;
+  onBroadcastAction: (action: YouTubeSyncState['action'], sourceKey: string, posSec: number) => void;
   onAddQueue: (item: WatchQueueItem) => void;
   onRemoveQueue: (idx: number) => void;
   onSendChat: (text: string) => void;
@@ -71,11 +68,12 @@ interface WatchViewProps {
 }
 
 export function WatchView(props: WatchViewProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const playerRef = useRef<YTPlayer | null>(null);
-  const readyRef = useRef(false);
+  const ytContainerRef = useRef<HTMLDivElement | null>(null);
+  const ytPlayerRef = useRef<YTPlayer | null>(null);
+  const directVideoRef = useRef<HTMLVideoElement | null>(null);
+  const ytReadyRef = useRef(false);
   const applyingRemoteRef = useRef(false);
-  const loadedVideoRef = useRef('');
+  const loadedKeyRef = useRef('');
   const latestStateRef = useRef<YouTubeSyncState | null>(null);
   const sharedNowRef = useRef(props.sharedNow);
   const onBroadcastRef = useRef(props.onBroadcastAction);
@@ -83,24 +81,29 @@ export function WatchView(props: WatchViewProps) {
   const [urlInput, setUrlInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [chatInput, setChatInput] = useState('');
-  const [ytErr, setYtErr] = useState('');
+  const [err, setErr] = useState('');
   const [driftText, setDriftText] = useState('');
 
   sharedNowRef.current = props.sharedNow;
   onBroadcastRef.current = props.onBroadcastAction;
   latestStateRef.current = props.syncState;
 
-  const applyStateToPlayer = (state: YouTubeSyncState) => {
-    const player = playerRef.current;
-    if (!player || !readyRef.current || !state.videoId) return;
+  const activeSource = useMemo(
+    () => (props.syncState?.videoId ? parseVideoSource(props.syncState.videoId) : null),
+    [props.syncState?.videoId]
+  );
 
-    setYtErr('');
+  const applyYouTubeState = (state: YouTubeSyncState) => {
+    const player = ytPlayerRef.current;
+    if (!player || !ytReadyRef.current || !state.videoId) return;
+
+    setErr('');
     applyingRemoteRef.current = true;
     const clearGuard = (ms = 600) => window.setTimeout(() => { applyingRemoteRef.current = false; }, ms);
 
-    const videoChanged = loadedVideoRef.current !== state.videoId;
-    if (videoChanged) {
-      loadedVideoRef.current = state.videoId;
+    const changed = loadedKeyRef.current !== state.videoId;
+    if (changed) {
+      loadedKeyRef.current = state.videoId;
       if (state.action === 'play') {
         props.onPauseMusic();
         player.loadVideoById(state.videoId, Math.max(0, state.positionSec));
@@ -116,7 +119,6 @@ export function WatchView(props: WatchViewProps) {
       clearGuard();
       return;
     }
-
     if (state.action === 'pause') {
       player.pauseVideo();
       if (Math.abs(player.getCurrentTime() - state.positionSec) > 1) {
@@ -125,14 +127,12 @@ export function WatchView(props: WatchViewProps) {
       clearGuard();
       return;
     }
-
     if (state.action === 'seek') {
       player.seekTo(Math.max(0, state.positionSec), true);
       clearGuard();
       return;
     }
 
-    // Play
     props.onPauseMusic();
     const elapsedSec = Math.max(0, (sharedNowRef.current() - state.targetSharedTimeMs) / 1000);
     const target = Math.max(0, state.positionSec + elapsedSec);
@@ -143,106 +143,163 @@ export function WatchView(props: WatchViewProps) {
     clearGuard();
   };
 
+  const applyDirectVideoState = (state: YouTubeSyncState) => {
+    const v = directVideoRef.current;
+    if (!v) return;
+    applyingRemoteRef.current = true;
+    const clearGuard = () => window.setTimeout(() => { applyingRemoteRef.current = false; }, 500);
+
+    if (loadedKeyRef.current !== state.videoId) {
+      loadedKeyRef.current = state.videoId;
+    }
+
+    if (state.action === 'pause') {
+      v.pause();
+      if (v.readyState >= 1 && Math.abs(v.currentTime - state.positionSec) > 0.8) {
+        v.currentTime = Math.max(0, state.positionSec);
+      }
+      clearGuard();
+      return;
+    }
+    if (state.action === 'seek') {
+      if (v.readyState >= 1) v.currentTime = Math.max(0, state.positionSec);
+      clearGuard();
+      return;
+    }
+    if (state.action === 'play') {
+      props.onPauseMusic();
+      const elapsedSec = Math.max(0, (sharedNowRef.current() - state.targetSharedTimeMs) / 1000);
+      const target = Math.max(0, state.positionSec + elapsedSec);
+      const start = () => {
+        if (Math.abs(v.currentTime - target) > 0.8) v.currentTime = target;
+        void v.play().catch(() => setErr('Tap Play once inside the video player.'));
+        clearGuard();
+      };
+      if (v.readyState >= 1) start();
+      else v.addEventListener('loadedmetadata', start, { once: true });
+      return;
+    }
+    clearGuard();
+  };
+
+  // Mount/destroy YouTube IFrame API only while active source is YouTube.
   useEffect(() => {
+    if (activeSource?.kind !== 'youtube') return;
     let cancelled = false;
     void loadYouTubeApi().then(() => {
-      if (cancelled || !containerRef.current || !window.YT) return;
+      if (cancelled || !ytContainerRef.current || !window.YT) return;
       const host = document.createElement('div');
-      containerRef.current.innerHTML = '';
-      containerRef.current.appendChild(host);
+      ytContainerRef.current.innerHTML = '';
+      ytContainerRef.current.appendChild(host);
 
       const player = new window.YT.Player(host, {
-        playerVars: {
-          playsinline: 1,
-          rel: 0,
-          modestbranding: 1
-        },
+        playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
         events: {
           onReady: () => {
-            readyRef.current = true;
+            ytReadyRef.current = true;
             if (latestStateRef.current?.videoId) {
-              applyStateToPlayer(latestStateRef.current);
+              applyYouTubeState(latestStateRef.current);
             }
           },
           onStateChange: (e) => {
-            if (applyingRemoteRef.current || !loadedVideoRef.current) return;
+            if (applyingRemoteRef.current || !loadedKeyRef.current) return;
             const YTState = window.YT?.PlayerState;
             if (!YTState) return;
             const pos = player.getCurrentTime() || 0;
             if (e.data === YTState.PLAYING) {
               props.onPauseMusic();
-              onBroadcastRef.current('play', loadedVideoRef.current, pos);
+              onBroadcastRef.current('play', loadedKeyRef.current, pos);
             } else if (e.data === YTState.PAUSED) {
-              onBroadcastRef.current('pause', loadedVideoRef.current, pos);
+              onBroadcastRef.current('pause', loadedKeyRef.current, pos);
             }
           },
           onError: (e) => {
             if (e.data === 101 || e.data === 150) {
-              setYtErr('The video owner blocked embedded playback (try another upload/video).');
+              setErr('Owner blocked embedded playback on YouTube — try another upload.');
             } else {
-              setYtErr(`YouTube player error (${e.data}).`);
+              setErr(`YouTube player error (${e.data}).`);
             }
           }
         }
       });
-      playerRef.current = player;
+      ytPlayerRef.current = player;
     });
-
-    const driftTimer = window.setInterval(() => {
-      const p = playerRef.current;
-      const st = latestStateRef.current;
-      if (!p || !readyRef.current || !st || st.action !== 'play' || loadedVideoRef.current !== st.videoId) {
-        return;
-      }
-      if (applyingRemoteRef.current) return;
-      const expected = st.positionSec + (sharedNowRef.current() - st.targetSharedTimeMs) / 1000;
-      const actual = p.getCurrentTime() || 0;
-      const diff = expected - actual;
-      setDriftText(`${Math.round(diff * 1000)} ms`);
-      if (Math.abs(diff) > 1.8) {
-        applyingRemoteRef.current = true;
-        p.seekTo(Math.max(0, expected), true);
-        window.setTimeout(() => { applyingRemoteRef.current = false; }, 600);
-      }
-    }, 3000);
 
     return () => {
       cancelled = true;
-      window.clearInterval(driftTimer);
-      readyRef.current = false;
-      playerRef.current?.destroy();
-      playerRef.current = null;
+      ytReadyRef.current = false;
+      loadedKeyRef.current = '';
+      ytPlayerRef.current?.destroy();
+      ytPlayerRef.current = null;
     };
-  }, []);
+  }, [activeSource?.kind]);
 
+  // Apply remote/local sync state updates
   useEffect(() => {
-    if (props.syncState) {
-      applyStateToPlayer(props.syncState);
+    if (!props.syncState || !activeSource) return;
+    if (activeSource.kind === 'youtube') applyYouTubeState(props.syncState);
+    else if (activeSource.kind === 'direct') applyDirectVideoState(props.syncState);
+    else {
+      loadedKeyRef.current = props.syncState.videoId;
+      props.onPauseMusic();
     }
   }, [props.syncState]);
 
+  // Drift correction loop for YouTube & direct HTML5 video
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const st = latestStateRef.current;
+      if (!st || st.action !== 'play' || applyingRemoteRef.current) return;
+      const src = parseVideoSource(st.videoId);
+      if (!src || !src.fullSync) return;
+
+      const expected = st.positionSec + (sharedNowRef.current() - st.targetSharedTimeMs) / 1000;
+      if (src.kind === 'youtube' && ytPlayerRef.current && ytReadyRef.current) {
+        const actual = ytPlayerRef.current.getCurrentTime() || 0;
+        const diff = expected - actual;
+        setDriftText(`${Math.round(diff * 1000)} ms`);
+        if (Math.abs(diff) > 1.8) {
+          applyingRemoteRef.current = true;
+          ytPlayerRef.current.seekTo(Math.max(0, expected), true);
+          window.setTimeout(() => { applyingRemoteRef.current = false; }, 600);
+        }
+      } else if (src.kind === 'direct' && directVideoRef.current && !directVideoRef.current.paused) {
+        const actual = directVideoRef.current.currentTime || 0;
+        const diff = expected - actual;
+        setDriftText(`${Math.round(diff * 1000)} ms`);
+        if (Math.abs(diff) > 1.0) {
+          applyingRemoteRef.current = true;
+          directVideoRef.current.currentTime = Math.max(0, expected);
+          window.setTimeout(() => { applyingRemoteRef.current = false; }, 500);
+        }
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const handleLoad = (autoPlay: boolean) => {
-    const parsed = parseYouTubeInput(urlInput);
+    const parsed = parseVideoSource(urlInput);
     if (!parsed) {
-      setYtErr('Paste a valid YouTube link or 11-character video ID.');
+      setErr('Paste a valid HTTPS video link (YouTube, Vimeo, Dailymotion, .mp4/.webm, or any site).');
       return;
     }
-    setYtErr('');
+    setErr('');
+    setDriftText('');
     if (autoPlay) props.onPauseMusic();
-    props.onBroadcastAction(autoPlay ? 'play' : 'load', parsed.videoId, parsed.startSec);
+    props.onBroadcastAction(autoPlay ? 'play' : 'load', parsed.sourceKey, parsed.startSec);
     setUrlInput('');
   };
 
   const handleAddQueue = () => {
-    const parsed = parseYouTubeInput(urlInput);
+    const parsed = parseVideoSource(urlInput);
     if (!parsed) {
-      setYtErr('Paste a valid YouTube link first.');
+      setErr('Paste a valid HTTPS video link first.');
       return;
     }
-    setYtErr('');
+    setErr('');
     props.onAddQueue({
-      videoId: parsed.videoId,
-      label: labelInput.trim() || `YouTube (${parsed.videoId})`,
+      videoId: parsed.sourceKey,
+      label: labelInput.trim() || parsed.label,
       addedBy: 'you',
       addedAt: Date.now()
     });
@@ -257,21 +314,87 @@ export function WatchView(props: WatchViewProps) {
     setChatInput('');
   };
 
-  const activeVid = props.syncState?.videoId ?? loadedVideoRef.current;
+  const currentTime = () => {
+    if (activeSource?.kind === 'youtube') return ytPlayerRef.current?.getCurrentTime() ?? 0;
+    if (activeSource?.kind === 'direct') return directVideoRef.current?.currentTime ?? 0;
+    return 0;
+  };
 
   return (
     <>
       <section className="card">
-        <h2>Watch Together (YouTube)</h2>
+        <h2>Watch Together (Any Link)</h2>
         <div className="yt-frame">
-          <div ref={containerRef} className="yt-inner" />
+          {!activeSource && (
+            <div style={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center', padding: 14, textAlign: 'center' }}>
+              <span className="muted">Paste a YouTube, Vimeo, Dailymotion, .mp4/.webm, or any HTTPS video link below.</span>
+            </div>
+          )}
+          {activeSource?.kind === 'youtube' && <div ref={ytContainerRef} className="yt-inner" />}
+          {activeSource?.kind === 'direct' && (
+            <video
+              ref={directVideoRef}
+              src={activeSource.embedUrl}
+              controls
+              playsInline
+              className="yt-inner"
+              style={{ objectFit: 'contain', background: '#000' }}
+              onPlay={() => {
+                if (!applyingRemoteRef.current) {
+                  props.onPauseMusic();
+                  props.onBroadcastAction('play', activeSource.sourceKey, directVideoRef.current?.currentTime ?? 0);
+                }
+              }}
+              onPause={() => {
+                if (!applyingRemoteRef.current) {
+                  props.onBroadcastAction('pause', activeSource.sourceKey, directVideoRef.current?.currentTime ?? 0);
+                }
+              }}
+              onSeeked={() => {
+                if (!applyingRemoteRef.current) {
+                  props.onBroadcastAction('seek', activeSource.sourceKey, directVideoRef.current?.currentTime ?? 0);
+                }
+              }}
+            />
+          )}
+          {(activeSource?.kind === 'vimeo' ||
+            activeSource?.kind === 'dailymotion' ||
+            activeSource?.kind === 'embed') && (
+            <iframe
+              src={activeSource.embedUrl}
+              title={activeSource.label}
+              className="yt-inner"
+              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+              sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+              referrerPolicy="no-referrer"
+            />
+          )}
         </div>
-        {ytErr && <p className="warn-text">{ytErr}</p>}
+
+        {activeSource && !activeSource.fullSync && (
+          <div className="row between">
+            <span className="warn-text" style={{ flex: 1 }}>
+              Opened on both phones. Browser rules block auto play/pause sync inside third-party websites — press Play together. If blank, that site blocks embedding.
+            </span>
+            {activeSource.embedUrl && (
+              <a
+                href={activeSource.sourceKey}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="file-btn ghost small"
+                style={{ textDecoration: 'none' }}
+              >
+                Open ↗
+              </a>
+            )}
+          </div>
+        )}
+        {err && <p className="warn-text">{err}</p>}
 
         <div className="row" style={{ flexWrap: 'nowrap' }}>
           <input
             type="text"
-            placeholder="Paste YouTube link or video ID…"
+            placeholder="Paste any video link (YouTube, Vimeo, .mp4, etc.)…"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             onKeyDown={(e) => {
@@ -295,38 +418,31 @@ export function WatchView(props: WatchViewProps) {
           </button>
         </div>
 
-        <div className="row between">
-          <div className="row">
-            <button
-              className="small"
-              disabled={!activeVid}
-              onClick={() =>
-                props.onBroadcastAction('play', activeVid, playerRef.current?.getCurrentTime() ?? 0)
-              }
-            >
-              ▶ Play
-            </button>
-            <button
-              className="ghost small"
-              disabled={!activeVid}
-              onClick={() =>
-                props.onBroadcastAction('pause', activeVid, playerRef.current?.getCurrentTime() ?? 0)
-              }
-            >
-              ⏸ Pause
-            </button>
-            <button
-              className="ghost small"
-              disabled={!activeVid}
-              onClick={() =>
-                props.onBroadcastAction('seek', activeVid, playerRef.current?.getCurrentTime() ?? 0)
-              }
-            >
-              Sync Now
-            </button>
+        {activeSource?.fullSync && (
+          <div className="row between">
+            <div className="row">
+              <button
+                className="small"
+                onClick={() => props.onBroadcastAction('play', activeSource.sourceKey, currentTime())}
+              >
+                ▶ Play
+              </button>
+              <button
+                className="ghost small"
+                onClick={() => props.onBroadcastAction('pause', activeSource.sourceKey, currentTime())}
+              >
+                ⏸ Pause
+              </button>
+              <button
+                className="ghost small"
+                onClick={() => props.onBroadcastAction('seek', activeSource.sourceKey, currentTime())}
+              >
+                Sync Now
+              </button>
+            </div>
+            <span className="mono">{driftText ? `Drift: ${driftText}` : props.connected ? 'Full sync' : 'Offline'}</span>
           </div>
-          <span className="mono">{driftText ? `Drift: ${driftText}` : props.connected ? 'Synced' : 'Offline'}</span>
-        </div>
+        )}
 
         <div className="row" style={{ flexWrap: 'nowrap' }}>
           <input
@@ -355,7 +471,9 @@ export function WatchView(props: WatchViewProps) {
       <section className="card">
         <h2>Watch Queue ({props.queue.length})</h2>
         {props.queue.length === 0 ? (
-          <p className="muted">Save videos to watch together here. Note: some copyrighted videos block embedding; YouTube ads are not synced.</p>
+          <p className="muted">
+            Full auto-sync works on <strong>YouTube</strong> and direct <strong>.mp4 / .webm</strong> links. Other websites open together in a sandboxed frame (manual play/pause).
+          </p>
         ) : (
           props.queue.map((item, idx) => (
             <div key={`${item.videoId}-${idx}`} className="track-item">
@@ -368,7 +486,7 @@ export function WatchView(props: WatchViewProps) {
                 }}
               >
                 <div className="track-title">{item.label}</div>
-                <div className="track-sub">{item.addedBy} · {item.videoId}</div>
+                <div className="track-sub">{item.addedBy}</div>
               </div>
               <button className="ghost small" onClick={() => props.onRemoveQueue(idx)}>
                 ✕

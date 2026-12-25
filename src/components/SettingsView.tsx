@@ -205,7 +205,7 @@ export function SettingsView(props: SettingsViewProps) {
           <br />• Optional Firebase Spark (if enabled in Settings): replaces PeerJS using your own anon UIDs, ephemeral ECDH keys, and temporary SDP signaling (deleted after connect).
           <br />• Optional TURN relay (if enabled): relays encrypted WebRTC packets when direct P2P fails.
           <br />• Optional GIPHY (if enabled &amp; you search): search query text only. Never used for 18+.
-          <br />• Watch Together (only when you open a YouTube link): video loads directly from `youtube.com` (Google sees IP &amp; video ID).
+          <br />• Watch Together (only when you open a link): video loads directly from the pasted website (that website sees your IP &amp; URL).
           <br />• Everything else (MP3/M4A/FLAC, secret messages, memories, stickers, 18+ items): travels phone-to-phone over WebRTC DTLS + AES-GCM encryption and stays in IndexedDB.
           <br />• Zero analytics, ads, tracking, or microphone access.
         </p>
