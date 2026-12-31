@@ -72,6 +72,7 @@ import {
   type FirebaseClientConfig
 } from './pairing/firebaseSignaling';
 import { PairingPanel } from './pairing/PairingPanel';
+import { enablePushPing, sendPushPing } from './pairing/pushClient';
 import {
   computeSafetyCode,
   decryptBytes,
@@ -119,6 +120,7 @@ interface StoredPrefs {
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
   turnEndpoint: string;
+  pushWorkerUrl: string;
   giphyKey: string;
   pinHash?: string;
   pinSalt?: string;
@@ -137,6 +139,7 @@ const DEFAULT_PREFS: StoredPrefs = {
   manualDelayMs: 0,
   firebaseConfig: getEnvFirebaseConfig() ?? { apiKey: '', authDomain: '', projectId: '', appId: '' },
   turnEndpoint: ENV_TURN_URL,
+  pushWorkerUrl: '',
   giphyKey: getEnvGiphyKey()
 };
 
@@ -217,6 +220,7 @@ export function App() {
   const [dtlsRemote, setDtlsRemote] = useState<string | null>(null);
   const [iceDiag, setIceDiag] = useState<IceDiagnostics | null>(null);
   const [forceRelay, setForceRelay] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
 
   const [tracks, setTracks] = useState<TrackMeta[]>([]);
   const [playlist, setPlaylist] = useState<PlaylistState>(emptyPlaylist());
@@ -747,6 +751,14 @@ export function App() {
   const handleCompletePairingKey = async (peerJwk: JsonWebKey, remoteDtls: string | null) => {
     const identity = identityRef.current;
     if (!identity) return;
+    const canon = (j: JsonWebKey) => `${j.kty ?? ''}:${j.crv ?? ''}:${j.x ?? ''}:${j.y ?? ''}`;
+    // Strict 2-device lock: once paired, reject any 3rd device whose key does not match!
+    if (peerPubJwkRef.current && canon(peerPubJwkRef.current) !== canon(peerJwk)) {
+      setBannerErr('Blocked unknown device — only your paired phone is allowed to connect.');
+      peerRef.current?.close();
+      peerJsRef.current?.close();
+      return;
+    }
     peerPubJwkRef.current = peerJwk;
     const aes = await deriveSharedAesKey(identity.privateKey, peerJwk);
     sharedAesRef.current = aes;
@@ -1536,6 +1548,7 @@ export function App() {
       // Auto-join when opening a shared invite link (?join=XXXXXX)
       const params = new URLSearchParams(window.location.search);
       const joinParam = params.get('join');
+      const autoConnect = params.get('autoConnect');
       if (joinParam) {
         const clean = normalizeRoomCode(joinParam);
         window.history.replaceState({}, '', window.location.pathname);
@@ -1547,6 +1560,11 @@ export function App() {
             void joinSimpleRoom(clean);
           }
         }
+      } else if (autoConnect === '1' && roomCodeRef.current) {
+        window.history.replaceState({}, '', window.location.pathname);
+        manuallyUnpairedRef.current = false;
+        reconnectAttemptRef.current = 0;
+        scheduleAutoReconnect();
       }
     })();
 
@@ -2566,11 +2584,52 @@ export function App() {
           dtlsLocal={dtlsLocal}
           dtlsRemote={dtlsRemote}
           paired={paired}
+          pushWorkerUrl={prefs.pushWorkerUrl}
+          pushEnabled={pushEnabled}
           iceDiag={iceDiag}
           forceRelay={forceRelay}
           onToggleForceRelay={(v) => {
             setForceRelay(v);
             peerJsRef.current?.setForceRelay(v);
+          }}
+          onQuickConnect={() => {
+            if (!roomCodeRef.current) return;
+            manuallyUnpairedRef.current = false;
+            reconnectAttemptRef.current = 0;
+            activeModeRef.current = 'peerjs';
+            const op =
+              roleRef.current === 'A'
+                ? peerJsRef.current?.createRoom(roomCodeRef.current)
+                : peerJsRef.current?.joinRoom(roomCodeRef.current);
+            void op?.catch((e) => setBannerErr(String(e)));
+          }}
+          onPingPartner={() => {
+            void (async () => {
+              const code = roomCodeRef.current;
+              if (!code || !safetyCode) {
+                setBannerErr('Pair once first before pinging.');
+                return;
+              }
+              const res = await sendPushPing(prefsRef.current.pushWorkerUrl, code, roleRef.current, safetyCode);
+              if (res.ok) setStatus(res.message);
+              else setBannerErr(res.message);
+            })();
+          }}
+          onEnablePush={() => {
+            void (async () => {
+              const code = roomCodeRef.current;
+              if (!code || !safetyCode) {
+                setBannerErr('Pair once first before enabling notifications.');
+                return;
+              }
+              try {
+                await enablePushPing(prefsRef.current.pushWorkerUrl, code, roleRef.current, safetyCode);
+                setPushEnabled(true);
+                setStatus('Wakeup alerts enabled (shows “Music · Tap to open”)');
+              } catch (e) {
+                setBannerErr(e instanceof Error ? e.message : String(e));
+              }
+            })();
           }}
           onCreateSimpleRoom={() => void createSimpleRoom()}
           onJoinSimpleRoom={(code) => void joinSimpleRoom(code)}
@@ -2633,6 +2692,7 @@ export function App() {
           manualDelayMs={prefs.manualDelayMs}
           firebaseConfig={prefs.firebaseConfig}
           turnEndpoint={prefs.turnEndpoint}
+          pushWorkerUrl={prefs.pushWorkerUrl}
           giphyKey={prefs.giphyKey}
           onDateNight={(dateNight) => void savePrefs({ ...prefs, dateNight })}
           onCalmMode={(calmMode) => void savePrefs({ ...prefs, calmMode })}
@@ -2675,8 +2735,8 @@ export function App() {
             );
           }}
           onClearPin={() => void savePrefs({ ...prefs, pinHash: undefined, pinSalt: undefined })}
-          onSaveIntegrations={(firebaseConfig, turnEndpoint, giphyKey) => {
-            void savePrefs({ ...prefs, firebaseConfig, turnEndpoint, giphyKey });
+          onSaveIntegrations={(firebaseConfig, turnEndpoint, pushWorkerUrl, giphyKey) => {
+            void savePrefs({ ...prefs, firebaseConfig, turnEndpoint, pushWorkerUrl, giphyKey });
             setStatus('Settings saved');
           }}
           onLockNow={() => setPinLocked(true)}

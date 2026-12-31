@@ -15,6 +15,7 @@ interface SettingsViewProps {
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
   turnEndpoint: string;
+  pushWorkerUrl: string;
   giphyKey: string;
   onDateNight: (v: boolean) => void;
   onCalmMode: (v: boolean) => void;
@@ -29,7 +30,7 @@ interface SettingsViewProps {
   onDelayChange: (ms: number) => void;
   onSetPin: (pin: string) => void;
   onClearPin: () => void;
-  onSaveIntegrations: (fb: FirebaseClientConfig, turn: string, giphy: string) => void;
+  onSaveIntegrations: (fb: FirebaseClientConfig, turn: string, pushUrl: string, giphy: string) => void;
   onLockNow: () => void;
 }
 
@@ -40,6 +41,7 @@ export function SettingsView(props: SettingsViewProps) {
   const [projectId, setProjectId] = useState(props.firebaseConfig.projectId);
   const [appId, setAppId] = useState(props.firebaseConfig.appId);
   const [turn, setTurn] = useState(props.turnEndpoint);
+  const [pushUrl, setPushUrl] = useState(props.pushWorkerUrl);
   const [giphy, setGiphy] = useState(props.giphyKey);
 
   return (
@@ -194,6 +196,16 @@ export function SettingsView(props: SettingsViewProps) {
           value={turn}
           onChange={(e) => setTurn(e.target.value)}
         />
+        <h3>Push Worker URL (optional free no-card wakeup alerts)</h3>
+        <p className="muted">
+          Deploy worker/push-worker.js on Cloudflare Workers free plan (no card; see docs/PUSH_SETUP.md) for innocent “Music · Tap to open” alerts when the app is closed.
+        </p>
+        <input
+          type="text"
+          placeholder="https://couplemusic-push.YOURNAME.workers.dev"
+          value={pushUrl}
+          onChange={(e) => setPushUrl(e.target.value)}
+        />
         <h3>GIPHY public client key (optional, never used for 18+)</h3>
         <input type="text" placeholder="GIPHY API key" value={giphy} onChange={(e) => setGiphy(e.target.value)} />
         <button
@@ -201,6 +213,7 @@ export function SettingsView(props: SettingsViewProps) {
             props.onSaveIntegrations(
               { apiKey: apiKey.trim(), authDomain: authDomain.trim(), projectId: projectId.trim(), appId: appId.trim() },
               turn.trim(),
+              pushUrl.trim(),
               giphy.trim()
             )
           }
@@ -217,6 +230,7 @@ export function SettingsView(props: SettingsViewProps) {
           <br />• Optional Firebase Spark (if enabled in Settings): replaces PeerJS using your own anon UIDs, ephemeral ECDH keys, and temporary SDP signaling (deleted after connect).
           <br />• Optional TURN relay (if enabled): relays encrypted WebRTC packets when direct P2P fails.
           <br />• Optional GIPHY (if enabled &amp; you search): search query text only. Never used for 18+.
+          <br />• Optional Push Worker (if configured): sends empty wakeup pings only — shows neutral “Music · Tap to open” text. Zero messages/songs/photos.
           <br />• Watch Together (only when you open a link): video loads directly from the pasted website (that website sees your IP &amp; URL).
           <br />• Everything else (MP3/M4A/FLAC, secret messages, memories, stickers, 18+ items): travels phone-to-phone over WebRTC DTLS + AES-GCM encryption and stays in IndexedDB.
           <br />• Zero analytics, ads, tracking, or microphone access.

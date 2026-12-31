@@ -1,4 +1,4 @@
-const CACHE_NAME = 'couple-music-shell-v41';
+const CACHE_NAME = 'couple-music-shell-v42';
 const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -26,5 +26,32 @@ self.addEventListener('fetch', (event) => {
   }
   event.respondWith(
     caches.match(req, { ignoreSearch: true }).then((cached) => cached || fetch(req))
+  );
+});
+
+// Innocent wakeup notification — never includes names, chats, songs, or private info.
+self.addEventListener('push', (event) => {
+  event.waitUntil(
+    self.registration.showNotification('Music', {
+      body: 'Tap to open',
+      icon: './icon.svg',
+      badge: './icon.svg',
+      tag: 'couplemusic-ping',
+      renotify: true
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow('./?autoConnect=1');
+    })
   );
 });
