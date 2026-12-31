@@ -74,6 +74,12 @@ import {
 import { PairingPanel } from './pairing/PairingPanel';
 import { enablePushPing, sendPushPing } from './pairing/pushClient';
 import {
+  isBiometricSupported,
+  registerBiometric,
+  shouldAutoLock,
+  verifyBiometric
+} from './security/biometric';
+import {
   computeSafetyCode,
   decryptBytes,
   decryptText,
@@ -124,6 +130,9 @@ interface StoredPrefs {
   giphyKey: string;
   pinHash?: string;
   pinSalt?: string;
+  lockEnabled?: boolean;
+  autoLockSec?: number;
+  biometricCredId?: string;
 }
 
 const ENV_TURN_URL = (import.meta.env.VITE_TURN_URL as string | undefined) ?? '';
@@ -243,6 +252,10 @@ export function App() {
   const [pinLocked, setPinLocked] = useState(false);
   const [pinAttempt, setPinAttempt] = useState('');
   const [pinErr, setPinErr] = useState('');
+  const [biometricSupported, setBiometricSupported] = useState(false);
+  const pinLockedRef = useRef(false);
+  const hiddenAtRef = useRef<number | null>(null);
+  pinLockedRef.current = pinLocked;
 
   const [fxList, setFxList] = useState<FloatingFx[]>([]);
   const [secrets, setSecrets] = useState<DecryptedSecret[]>([]);
@@ -402,10 +415,18 @@ export function App() {
 
   const showFlashChat = (item: FlashChatMessage) => {
     setChatHistory((prev) => [item, ...prev].slice(0, 20));
+    if (pinLockedRef.current) return;
     setFlashChats((prev) => [item, ...prev].slice(0, 3));
     window.setTimeout(() => {
       setFlashChats((prev) => prev.filter((x) => x.id !== item.id));
     }, 4700);
+  };
+
+  const lockAppNow = () => {
+    setFlashChats([]);
+    setPinAttempt('');
+    setPinErr('');
+    setPinLocked(true);
   };
 
   const handleSendChat = async (text: string) => {
@@ -1469,8 +1490,11 @@ export function App() {
         prefsRef.current = merged;
         peerRef.current?.setTurnEndpoint(merged.turnEndpoint);
         peerJsRef.current?.setTurnEndpoint(merged.turnEndpoint);
-        if (merged.pinHash && merged.pinSalt) setPinLocked(true);
+        const hasPin = Boolean(merged.pinHash && merged.pinSalt);
+        const enabled = merged.lockEnabled ?? hasPin;
+        if (enabled && hasPin) setPinLocked(true);
       }
+      void isBiometricSupported().then(setBiometricSupported);
 
       let id = await idbGet<SafetyIdentity>('cryptoKeys', 'identity');
       if (!id) {
@@ -1578,7 +1602,23 @@ export function App() {
       setStatus('Offline — waiting for network');
     };
     const onVisible = () => {
+      const p = prefsRef.current;
+      const hasPin = Boolean(p.pinHash && p.pinSalt);
+      const lockEnabled = p.lockEnabled ?? hasPin;
+      const autoLockSec = p.autoLockSec ?? 30;
+      const now = Date.now();
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = now;
+        if (autoLockSec === 0 && shouldAutoLock({ lockEnabled, hasPin, autoLockSec, hiddenAtMs: now, nowMs: now })) {
+          lockAppNow();
+        }
+        return;
+      }
       if (document.visibilityState === 'visible') {
+        if (shouldAutoLock({ lockEnabled, hasPin, autoLockSec, hiddenAtMs: hiddenAtRef.current, nowMs: now })) {
+          lockAppNow();
+        }
+        hiddenAtRef.current = null;
         if (audioCtxRef.current?.state === 'suspended') {
           void audioCtxRef.current.resume().catch(() => undefined);
         }
@@ -1904,22 +1944,58 @@ export function App() {
         <div className="ambient-ring r3" />
       </div>
 
-      <ChatFlashOverlay messages={flashChats} calmMode={prefs.calmMode} />
+      {!pinLocked && <ChatFlashOverlay messages={flashChats} calmMode={prefs.calmMode} />}
 
       <div className={rootClass}>
       {pinLocked && (
         <div className="pin-gate">
-          <div className="card" style={{ width: '100%', maxWidth: 320 }}>
-            <h2>CoupleMusic Locked</h2>
+          <div className="card" style={{ width: '100%', maxWidth: 320, textAlign: 'center' }}>
+            <h2 style={{ marginBottom: 12 }}>Locked</h2>
+            {prefs.biometricCredId && (
+              <button
+                style={{ width: '100%', marginBottom: 12 }}
+                onClick={async () => {
+                  try {
+                    const ok = prefs.biometricCredId ? await verifyBiometric(prefs.biometricCredId) : false;
+                    if (ok) {
+                      setPinLocked(false);
+                      setPinAttempt('');
+                      setPinErr('');
+                    } else {
+                      setPinErr('Biometric not verified — enter PIN');
+                    }
+                  } catch {
+                    setPinErr('Cancelled — enter PIN to unlock');
+                  }
+                }}
+              >
+                Unlock with Fingerprint / Face
+              </button>
+            )}
             <input
               type="password"
               inputMode="numeric"
               placeholder="Enter PIN"
               value={pinAttempt}
               onChange={(e) => setPinAttempt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && pinAttempt) {
+                  void (async () => {
+                    if (prefs.pinHash && prefs.pinSalt && (await verifyPin(pinAttempt, prefs.pinHash, prefs.pinSalt))) {
+                      setPinLocked(false);
+                      setPinAttempt('');
+                      setPinErr('');
+                    } else {
+                      setPinErr('Wrong PIN');
+                    }
+                  })();
+                }
+              }}
             />
             {pinErr && <p className="warn-text">{pinErr}</p>}
             <button
+              className={prefs.biometricCredId ? 'ghost' : ''}
+              style={{ width: '100%', marginTop: 8 }}
               onClick={async () => {
                 if (prefs.pinHash && prefs.pinSalt && (await verifyPin(pinAttempt, prefs.pinHash, prefs.pinSalt))) {
                   setPinLocked(false);
@@ -1930,7 +2006,7 @@ export function App() {
                 }
               }}
             >
-              Unlock
+              Unlock with PIN
             </button>
           </div>
         </div>
@@ -2018,6 +2094,11 @@ export function App() {
       <header className="topbar">
         <span className="brand">💗 CoupleMusic</span>
         <div className="row" style={{ gap: 6 }}>
+          {(prefs.lockEnabled ?? Boolean(prefs.pinHash && prefs.pinSalt)) && Boolean(prefs.pinHash && prefs.pinSalt) && (
+            <button className="ghost small" title="Lock app" aria-label="Lock app" onClick={lockAppNow}>
+              🔒
+            </button>
+          )}
           {!connected && roomCode && (
             <button
               className="ghost small"
@@ -2688,7 +2769,11 @@ export function App() {
           liveFreqViz={prefs.liveFreqViz}
           msgChime={prefs.msgChime}
           hideAdultSection={prefs.hideAdultSection}
-          hasPin={Boolean(prefs.pinHash)}
+          lockEnabled={prefs.lockEnabled ?? Boolean(prefs.pinHash && prefs.pinSalt)}
+          hasPin={Boolean(prefs.pinHash && prefs.pinSalt)}
+          biometricSupported={biometricSupported}
+          biometricEnabled={Boolean(prefs.biometricCredId)}
+          autoLockSec={prefs.autoLockSec ?? 30}
           manualDelayMs={prefs.manualDelayMs}
           firebaseConfig={prefs.firebaseConfig}
           turnEndpoint={prefs.turnEndpoint}
@@ -2729,17 +2814,58 @@ export function App() {
             playMessageChime(true, false, true);
           }}
           onDelayChange={(manualDelayMs) => void savePrefs({ ...prefs, manualDelayMs })}
-          onSetPin={(pin) => {
-            void hashPinWithSalt(pin).then(({ hash, salt }) =>
-              savePrefs({ ...prefs, pinHash: hash, pinSalt: salt })
-            );
+          onToggleLock={(lockEnabled) => {
+            if (lockEnabled && !(prefs.pinHash && prefs.pinSalt)) {
+              setBannerErr('Set a PIN first to enable App Lock.');
+              return;
+            }
+            void savePrefs({ ...prefs, lockEnabled });
+            setStatus(lockEnabled ? 'App Lock turned ON' : 'App Lock turned OFF');
           }}
-          onClearPin={() => void savePrefs({ ...prefs, pinHash: undefined, pinSalt: undefined })}
+          onSetPin={(pin) => {
+            void hashPinWithSalt(pin).then(({ hash, salt }) => {
+              void savePrefs({
+                ...prefs,
+                pinHash: hash,
+                pinSalt: salt,
+                lockEnabled: true,
+                autoLockSec: prefs.autoLockSec ?? 30
+              });
+              setStatus('PIN saved & App Lock turned ON');
+            });
+          }}
+          onClearPin={() => {
+            void savePrefs({
+              ...prefs,
+              pinHash: undefined,
+              pinSalt: undefined,
+              lockEnabled: false,
+              biometricCredId: undefined
+            });
+            setStatus('App Lock & PIN removed');
+          }}
+          onToggleBiometric={(enable) => {
+            if (!enable) {
+              void savePrefs({ ...prefs, biometricCredId: undefined });
+              setStatus('Fingerprint / Face unlock turned OFF');
+              return;
+            }
+            void (async () => {
+              try {
+                const credId = await registerBiometric();
+                await savePrefs({ ...prefs, biometricCredId: credId });
+                setStatus('Fingerprint / Face unlock enabled');
+              } catch (e) {
+                setBannerErr(e instanceof Error ? e.message : 'Could not enable fingerprint unlock.');
+              }
+            })();
+          }}
+          onAutoLockChange={(autoLockSec) => void savePrefs({ ...prefs, autoLockSec })}
           onSaveIntegrations={(firebaseConfig, turnEndpoint, pushWorkerUrl, giphyKey) => {
             void savePrefs({ ...prefs, firebaseConfig, turnEndpoint, pushWorkerUrl, giphyKey });
             setStatus('Settings saved');
           }}
-          onLockNow={() => setPinLocked(true)}
+          onLockNow={lockAppNow}
         />
       )}
 

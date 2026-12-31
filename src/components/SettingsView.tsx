@@ -11,7 +11,11 @@ interface SettingsViewProps {
   liveFreqViz: boolean;
   msgChime: boolean;
   hideAdultSection: boolean;
+  lockEnabled: boolean;
   hasPin: boolean;
+  biometricSupported: boolean;
+  biometricEnabled: boolean;
+  autoLockSec: number;
   manualDelayMs: number;
   firebaseConfig: FirebaseClientConfig;
   turnEndpoint: string;
@@ -28,8 +32,11 @@ interface SettingsViewProps {
   onHideAdultChange: (v: boolean) => void;
   onTestChime: () => void;
   onDelayChange: (ms: number) => void;
+  onToggleLock: (enabled: boolean) => void;
   onSetPin: (pin: string) => void;
   onClearPin: () => void;
+  onToggleBiometric: (enabled: boolean) => void;
+  onAutoLockChange: (sec: number) => void;
   onSaveIntegrations: (fb: FirebaseClientConfig, turn: string, pushUrl: string, giphy: string) => void;
   onLockNow: () => void;
 }
@@ -141,15 +148,26 @@ export function SettingsView(props: SettingsViewProps) {
       </section>
 
       <section className="card">
-        <h2>Optional App PIN Lock (soft UI gate)</h2>
+        <h2>App Lock (PIN &amp; Fingerprint)</h2>
+        <div className="toggle-row">
+          <span>Lock whole app</span>
+          <input
+            type="checkbox"
+            checked={props.lockEnabled && props.hasPin}
+            disabled={!props.hasPin}
+            onChange={(e) => props.onToggleLock(e.target.checked)}
+          />
+        </div>
         <p className="muted">
-          Stored as a salted PBKDF2-SHA256 hash in IndexedDB. Note: websites cannot block OS screenshots or recents thumbnails.
+          {props.hasPin
+            ? 'Turn the toggle ON/OFF anytime without losing your saved PIN. Music keeps playing while locked. Soft UI gate — websites cannot block OS screenshots or recents thumbnails.'
+            : 'Set a 4–8 digit PIN below to enable App Lock. Stored as a salted PBKDF2-SHA256 hash on this phone only.'}
         </p>
         <div className="row">
           <input
             type="password"
             inputMode="numeric"
-            placeholder="New 4–8 digit PIN"
+            placeholder={props.hasPin ? 'New 4–8 digit PIN' : 'Set 4–8 digit PIN'}
             value={pinInput}
             onChange={(e) => setPinInput(e.target.value)}
           />
@@ -161,18 +179,47 @@ export function SettingsView(props: SettingsViewProps) {
               setPinInput('');
             }}
           >
-            {props.hasPin ? 'Change PIN' : 'Enable PIN'}
+            {props.hasPin ? 'Change PIN' : 'Save & Enable'}
           </button>
         </div>
         {props.hasPin && (
-          <div className="row">
-            <button className="ghost small" onClick={props.onLockNow}>
-              Lock Now
-            </button>
-            <button className="danger small" onClick={props.onClearPin}>
-              Remove PIN
-            </button>
-          </div>
+          <>
+            {props.biometricSupported && (
+              <div className="toggle-row">
+                <span>Fingerprint / Face unlock (with PIN backup)</span>
+                <input
+                  type="checkbox"
+                  checked={props.biometricEnabled}
+                  onChange={(e) => props.onToggleBiometric(e.target.checked)}
+                />
+              </div>
+            )}
+            {props.lockEnabled && (
+              <div className="row between" style={{ gap: 8 }}>
+                <span className="muted" style={{ margin: 0 }}>Auto-lock on leave</span>
+                <select
+                  value={props.autoLockSec}
+                  onChange={(e) => props.onAutoLockChange(Number(e.target.value))}
+                  style={{ width: 'auto', minWidth: 145 }}
+                >
+                  <option value={0}>Immediately</option>
+                  <option value={30}>After 30 seconds</option>
+                  <option value={120}>After 2 minutes</option>
+                  <option value={-1}>Only on reopen</option>
+                </select>
+              </div>
+            )}
+            <div className="row">
+              {props.lockEnabled && (
+                <button className="ghost small" onClick={props.onLockNow}>
+                  🔒 Lock Now
+                </button>
+              )}
+              <button className="danger small" onClick={props.onClearPin}>
+                Remove Lock &amp; PIN
+              </button>
+            </div>
+          </>
         )}
       </section>
 

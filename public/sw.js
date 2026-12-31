@@ -1,4 +1,4 @@
-const CACHE_NAME = 'couple-music-shell-v42';
+const CACHE_NAME = 'couple-music-shell-v43';
 const SHELL_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
