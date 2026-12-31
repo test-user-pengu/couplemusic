@@ -256,6 +256,7 @@ export function App() {
   const pinLockedRef = useRef(false);
   const hiddenAtRef = useRef<number | null>(null);
   pinLockedRef.current = pinLocked;
+  const [exitToast, setExitToast] = useState(false);
 
   const [fxList, setFxList] = useState<FloatingFx[]>([]);
   const [secrets, setSecrets] = useState<DecryptedSecret[]>([]);
@@ -1639,6 +1640,39 @@ export function App() {
     window.addEventListener('pointerdown', onFirstTouch, { passive: true, once: true });
     document.addEventListener('visibilitychange', onVisible);
 
+    // Double-back / double-swipe-back guard so accidental Android Back presses don't kill playback/connection.
+    let guardArmed = Boolean((window.history.state as { coupleGuard?: boolean } | null)?.coupleGuard);
+    let hideToastTimer: number | null = null;
+    let rearmTimer: number | null = null;
+    const armBackGuard = () => {
+      if (guardArmed) return;
+      try {
+        window.history.pushState({ coupleGuard: true }, '');
+        guardArmed = true;
+      } catch {
+        // Ignore restricted history contexts.
+      }
+    };
+    const onPointerArm = () => {
+      if (!guardArmed) armBackGuard();
+    };
+    const onPopState = () => {
+      guardArmed = false;
+      setExitToast(true);
+      if (hideToastTimer !== null) window.clearTimeout(hideToastTimer);
+      if (rearmTimer !== null) window.clearTimeout(rearmTimer);
+      hideToastTimer = window.setTimeout(() => {
+        setExitToast(false);
+        hideToastTimer = null;
+      }, 2000);
+      rearmTimer = window.setTimeout(() => {
+        armBackGuard();
+        rearmTimer = null;
+      }, 2200);
+    };
+    window.addEventListener('pointerdown', onPointerArm, { passive: true });
+    window.addEventListener('popstate', onPopState);
+
     const interval = window.setInterval(() => {
       if (roleRef.current === 'B' && isTransportOpen()) sendPing();
       checkDrift();
@@ -1648,6 +1682,10 @@ export function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('pointerdown', onFirstTouch);
+      window.removeEventListener('pointerdown', onPointerArm);
+      window.removeEventListener('popstate', onPopState);
+      if (hideToastTimer !== null) window.clearTimeout(hideToastTimer);
+      if (rearmTimer !== null) window.clearTimeout(rearmTimer);
       document.removeEventListener('visibilitychange', onVisible);
       window.clearInterval(interval);
       clearScheduledStart();
@@ -2891,6 +2929,11 @@ export function App() {
           </button>
         ))}
       </nav>
+      {exitToast && (
+        <div className="mini-toast" style={{ zIndex: 10000 }}>
+          Press or swipe back again to exit
+        </div>
+      )}
       </div>
     </>
   );
