@@ -17,6 +17,7 @@ interface LibraryViewProps {
   onPlayNext: (hash: string) => void;
   onAddToPlaylist: (hash: string) => void;
   onDeleteTrack: (hash: string) => void;
+  onCleanDuplicates: () => void;
   onDownloadTrack: (hash: string) => void;
   onDownloadAll: (missingHashes: string[], totalBytes: number) => void;
 }
@@ -90,6 +91,15 @@ export function LibraryView(props: LibraryViewProps) {
           </button>
         )}
       </div>
+
+      {manageMode && props.tracks.length > 1 && (
+        <button
+          className="ghost small tap-btn"
+          onClick={props.onCleanDuplicates}
+        >
+          🧹 Remove Exact Duplicates (safe check)
+        </button>
+      )}
 
       {query.trim() && (
         <span className="mono">{filtered.length} match(es) for “{query.trim()}”</span>

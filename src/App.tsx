@@ -53,6 +53,7 @@ import {
   type StickerRecord,
   type TrackMeta
 } from './library/db';
+import { findSafeDuplicates, isStrictDuplicate } from './library/dedupe';
 import { parseId3v2, probeAudioDuration } from './library/metadata';
 import {
   addToPlaylist,
@@ -1654,6 +1655,19 @@ export function App() {
           }
           const tags = parseId3v2(buf, file.name);
           const duration = await probeAudioDuration(file);
+          // Skip exact same song even if re-encoded (matching title + artist + ±2s duration).
+          const isDup = tracksRef.current.some(
+            (t) =>
+              t.hasLocalBlob &&
+              isStrictDuplicate(
+                { title: t.title, artist: t.artist, durationSec: t.durationSec },
+                { title: tags.title, artist: tags.artist, durationSec: duration }
+              )
+          );
+          if (isDup) {
+            skipped += 1;
+            continue;
+          }
           const mime = file.type || 'audio/mpeg';
           await idbPut('audioBlobs', hash, new Blob([buf], { type: mime }));
           await idbPut<TrackMeta>('tracks', hash, {
@@ -2117,6 +2131,60 @@ export function App() {
               }
               await refreshTracks();
               setStatus('Deleted song from library');
+            })();
+          }}
+          onCleanDuplicates={() => {
+            const groups = findSafeDuplicates(tracksRef.current);
+            const totalRemove = groups.reduce((s, g) => s + g.remove.length, 0);
+            if (totalRemove === 0) {
+              setStatus('No exact duplicates found');
+              return;
+            }
+            const preview = groups
+              .slice(0, 6)
+              .map((g) => `• ${g.keep.title} (${g.keep.artist}) — remove ${g.remove.length}`)
+              .join('\n');
+            const more = groups.length > 6 ? `\n…and ${groups.length - 6} more group(s)` : '';
+            if (
+              !window.confirm(
+                `Remove ${totalRemove} exact duplicate copy/copies? (Keeps the best copy of each song — never deletes different songs by the same artist.)\n\n${preview}${more}`
+              )
+            ) {
+              return;
+            }
+            void (async () => {
+              const replaceMap = new Map<string, string>();
+              for (const g of groups) {
+                let keepDedication = g.keep.dedication;
+                for (const dup of g.remove) {
+                  if (!keepDedication && dup.dedication) keepDedication = dup.dedication;
+                  replaceMap.set(dup.hash, g.keep.hash);
+                  await idbDelete('audioBlobs', dup.hash);
+                  await idbDelete('tracks', dup.hash);
+                }
+                if (keepDedication && keepDedication !== g.keep.dedication) {
+                  await idbPut('tracks', g.keep.hash, { ...g.keep, dedication: keepDedication });
+                }
+              }
+              // Remap any removed duplicate hash in the active queue to the kept hash.
+              const pl = playlistRef.current;
+              let changed = false;
+              const remapped = pl.trackHashes.map((h) => {
+                const target = replaceMap.get(h);
+                if (target) {
+                  changed = true;
+                  return target;
+                }
+                return h;
+              });
+              if (changed) {
+                await commitPlaylist({ ...pl, trackHashes: remapped, seq: pl.seq + 1 });
+              }
+              if (currentHashRef.current && replaceMap.has(currentHashRef.current)) {
+                await loadAudioBlobForTrack(replaceMap.get(currentHashRef.current)!);
+              }
+              await refreshTracks();
+              setStatus(`Removed ${totalRemove} duplicate(s)`);
             })();
           }}
           onDownloadTrack={(hash) => void transferRef.current?.requestTrack(hash)}
